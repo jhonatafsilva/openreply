@@ -26,6 +26,7 @@ vi.mock("@/lib/instagram/provider", () => ({
 import { decisionToDraft, parseAgentDecision } from "../lib/comment-agent/contract";
 import { agentRouteFor } from "../lib/comment-agent/config";
 import { processAgentComment, queueAgentDraft } from "../lib/comment-agent/drafts";
+import { splitJudgeVerdict } from "../lib/comment-agent/verdict";
 import type { Job } from "bullmq";
 import type { AgentCommentJob } from "../lib/queue/client";
 import { GET as listDrafts } from "../app/api/agent/drafts/route";
@@ -167,7 +168,7 @@ describe("auto-send", () => {
   it("sends without review when the judge approved and the account is on the list", async () => {
     answer({ ...reply, envioAutomatico: true });
     await processAgentComment(job);
-    expect(state.drafts.update.mock.calls[0][0].data).toMatchObject({ status: "SENDING", autoApproved: true, action: "responder" });
+    expect(state.drafts.update.mock.calls[0][0].data).toMatchObject({ status: "SENDING", autoApproved: true, autoEligible: true, action: "responder" });
     expect(state.add).toHaveBeenCalledWith("agent-send", { instagramAccountId: "ig1", draftId: "d1" }, expect.objectContaining({ attempts: 1 }));
   });
 
@@ -223,5 +224,53 @@ describe("retry", () => {
   it("refuses a sent draft", async () => {
     state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "SENT", instagramAccount: { instagramId: "ig1" } });
     expect((await retry(req("/api/agent/drafts/d1/retry", { method: "POST" }), params("d1"))).status).toBe(409);
+  });
+});
+
+describe("judge audit (auto-send off)", () => {
+  const draft = {
+    id: "d1", status: "PENDING", commentId: "c1", commentText: "oi", commenterId: "u1", commenterName: "ana",
+    mediaId: "m1", parentCommentId: null, postCaption: "legenda", postPermalink: "https://instagram.com/reel/x",
+    instagramAccount: { id: "acc1", username: "shihtzu.app", instagramId: "ig1" },
+  };
+  const job = { data: { instagramAccountId: "ig1", draftId: "d1" } } as Job<AgentCommentJob>;
+
+  beforeEach(() => {
+    vi.stubEnv("COMMENT_AGENT_AUTO_SEND", "");
+    state.drafts.findUnique.mockResolvedValue(draft);
+    state.drafts.update.mockResolvedValue({});
+  });
+
+  it.each([[true, true], [false, false], [undefined, false]])("envioAutomatico %s stores autoEligible %s and waits for review", async (flag, eligible) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      acao: "responder", respostaPublica: "Oi!", categoria: "elogio", confianca: 0.9, motivo: "Juiz: aprovado (voz 0.85). Elogio.",
+      ...(flag === undefined ? {} : { envioAutomatico: flag }),
+    }), { status: 200 })));
+    await processAgentComment(job);
+    expect(state.drafts.update.mock.calls[0][0].data).toMatchObject({ status: "AWAITING_REVIEW", autoEligible: eligible });
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("lists only what the judge would auto-send with ?eligible=1", async () => {
+    state.keys.findUnique.mockResolvedValue(key(["campaigns:read"]));
+    state.drafts.findMany.mockResolvedValue([]);
+    await listDrafts(req("/api/agent/drafts?eligible=1"));
+    expect(state.drafts.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws", status: "AWAITING_REVIEW", autoEligible: true });
+  });
+
+  it("clears autoEligible when regenerating", async () => {
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "AWAITING_REVIEW", reviewedAt: null, decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
+    state.drafts.updateMany.mockResolvedValue({ count: 1 });
+    await retry(req("/api/agent/drafts/d1/retry", { method: "POST" }), params("d1"));
+    expect(state.drafts.updateMany.mock.calls[0][0].data).toMatchObject({ autoEligible: false });
+  });
+
+  it.each([
+    ["Juiz: aprovado (voz 0.85). Dúvida de banho.", "Juiz: aprovado (voz 0.85).", "Dúvida de banho."],
+    ["Juiz reprovou (tom de venda). Reescrever.", "Juiz reprovou (tom de venda).", "Reescrever."],
+    ["Juiz: aprovado. Elogio.", "Juiz: aprovado.", "Elogio."],
+    ["Elogio simples.", null, "Elogio simples."],
+  ])("splits the judge verdict of %j", (reason, verdict, rest) => {
+    expect(splitJudgeVerdict(reason)).toEqual({ verdict, rest });
   });
 });

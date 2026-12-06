@@ -179,6 +179,7 @@ export async function processAgentComment(job: Job<AgentCommentJob>): Promise<vo
       where: { id: draft.id },
       data: {
         ...decisionToDraft(decision),
+        autoEligible: decision.envioAutomatico === true,
         ...(auto ? { status: "SENDING" as const, autoApproved: true, reviewedAt: now } : {}),
         postCaption: post.caption,
         postPermalink: post.permalink,

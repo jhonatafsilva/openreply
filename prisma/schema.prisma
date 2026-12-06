@@ -490,6 +490,9 @@ model CommentAgentDraft {
   // Sent without human review: the agent marked envioAutomatico and the account
   // is on COMMENT_AGENT_AUTO_SEND.
   autoApproved       Boolean                 @default(false)
+  // The agent's judge allowed it to go out alone (envioAutomatico), whether or
+  // not the account is on COMMENT_AGENT_AUTO_SEND. Kept to evaluate the judge.
+  autoEligible       Boolean                 @default(false)
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
   decidedAt          DateTime?

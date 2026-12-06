@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { splitJudgeVerdict } from "@/lib/comment-agent/verdict";
 
 type Draft = {
   id: string;
@@ -25,11 +26,13 @@ type Draft = {
   reason: string | null;
   error: string | null;
   autoApproved: boolean;
+  autoEligible: boolean;
   createdAt: string;
 };
 
 const FILTERS: { value: string; label: string }[] = [
   { value: "AWAITING_REVIEW", label: "Para revisar" },
+  { value: "eligible", label: "O juiz deixaria sair sozinho" },
   { value: "FAILED", label: "Com erro" },
   { value: "SENT", label: "Enviados" },
   { value: "auto", label: "Enviados automaticamente" },
@@ -55,6 +58,7 @@ function DraftCard({ draft, busy, onAction }: {
   const [privateMessage, setPrivateMessage] = useState(draft.privateMessage ?? "");
   const reviewable = draft.status === "AWAITING_REVIEW";
   const human = draft.action === "chamar_humano";
+  const { verdict, rest } = splitJudgeVerdict(draft.reason);
 
   return (
     <article className={`space-y-3 rounded border p-4 ${human ? "border-amber-500" : "border-border"}`}>
@@ -66,6 +70,9 @@ function DraftCard({ draft, busy, onAction }: {
           )}
         </span>
         <span>
+          {reviewable && draft.autoEligible && (
+            <span className="mr-2 rounded border border-emerald-500 px-2 py-0.5 text-xs text-emerald-600">o juiz deixaria sair sozinho</span>
+          )}
           {draft.autoApproved && (
             <span className="mr-2 rounded border border-accent px-2 py-0.5 text-xs text-accent">enviado automaticamente</span>
           )}
@@ -78,7 +85,14 @@ function DraftCard({ draft, busy, onAction }: {
       <p>
         <strong>{draft.commenterName ? `@${draft.commenterName}` : "Comentário"}:</strong> {draft.commentText}
       </p>
-      {draft.reason && <p className="text-sm text-muted">Motivo do agente: {draft.reason}</p>}
+      {(verdict || rest) && (
+        <p className="text-sm text-muted">
+          {verdict && (
+            <strong className={`mr-1 ${/reprov/i.test(verdict) ? "text-red-500" : "text-emerald-600"}`}>{verdict}</strong>
+          )}
+          {rest && <>Motivo do agente: {rest}</>}
+        </p>
+      )}
       {draft.error && <p className="text-sm text-red-500">Erro: {draft.error}</p>}
 
       {draft.action !== "ocultar" && draft.action !== "ignorar" && (
@@ -151,7 +165,8 @@ export default function AgentPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const query = filter === "auto" ? "status=all&auto=1" : `status=${filter}`;
+      const query =
+        filter === "auto" ? "status=all&auto=1" : filter === "eligible" ? "status=AWAITING_REVIEW&eligible=1" : `status=${filter}`;
       const response = await fetch(`/api/agent/drafts?${query}&limit=100`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);

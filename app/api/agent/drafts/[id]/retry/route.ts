@@ -17,6 +17,7 @@ const CLEARED_DECISION = {
   sources: Prisma.DbNull,
   error: null,
   decidedAt: null,
+  autoEligible: false,
 };
 
 /**
