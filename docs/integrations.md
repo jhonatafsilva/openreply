@@ -1,8 +1,8 @@
 # Read-only API and MCP
 
 Workspace owners and admins can create keys at **API & MCP** (`/integrations`).
-The UI offers 30, 60 or 90 days (default: 30). The API accepts whole days from
-1 to 90. Existing keys are never extended. Copy the token at creation; only its
+The UI offers 30, 90, 180 or 365 days (default: 365). The API accepts whole days from
+1 to 365 (default: 30). Existing keys are never extended. Copy the token at creation; only its
 SHA-256 hash is stored. Revocation takes effect on subsequent authenticated requests.
 Use HTTPS and never put a token in a URL, source control, screenshots or prompts.
 Keys belong to the workspace, not their creator, and remain valid until expiry,

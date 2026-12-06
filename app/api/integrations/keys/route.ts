@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     const context = await getCurrentWorkspaceContext();
     if (!context || !canManageWorkspace(context.role)) throw new ApiError("Admin role required", 403);
     const input = z.object({ name: z.string().trim().min(1).max(100), scopes: z.array(z.enum(SERVICE_SCOPES)).min(1).max(SERVICE_SCOPES.length),
-      days: z.number().int().min(1).max(90).default(30) }).strict().safeParse(await readJson(request));
+      days: z.number().int().min(1).max(365).default(30) }).strict().safeParse(await readJson(request));
     if (!input.success) throw new ApiError("Invalid key configuration");
     const token = newServiceToken();
     const key = await prisma.serviceKey.create({ data: { name: input.data.name, scopes: [...new Set(input.data.scopes.includes("campaigns:write") ? ["campaigns:read", ...input.data.scopes] : input.data.scopes)],

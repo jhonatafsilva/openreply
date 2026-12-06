@@ -9,7 +9,7 @@ export default function IntegrationsPage() {
   const { t, locale } = useI18n();
   const [keys, setKeys] = useState<Key[]>([]);
   const [name, setName] = useState("");
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useState(365);
   const [canWrite, setCanWrite] = useState(false);
   const [token, setToken] = useState("");
   const [notice, setNotice] = useState("");
@@ -62,7 +62,7 @@ export default function IntegrationsPage() {
     <section className="space-y-3 rounded border border-border p-4">
       <label className="block">{t("Key name")}<input maxLength={100} disabled={busy} className="w-full rounded border border-border p-2" value={name} onChange={e => setName(e.target.value)} /></label>
       <label className="block">{t("Key lifetime")}<select disabled={busy} value={days} onChange={e => setDays(Number(e.target.value))} className="ml-3 rounded border border-border p-2">
-        {[30, 60, 90].map(value => <option key={value} value={value}>{t("{days} days", { days: value })}</option>)}
+        {[30, 90, 180, 365].map(value => <option key={value} value={value}>{t("{days} days", { days: value })}</option>)}
       </select></label>
       <p className="text-sm text-muted">{t("Applies only to new keys. Existing expiration dates do not change.")}</p>
       <label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={canWrite} onChange={e => setCanWrite(e.target.checked)} />

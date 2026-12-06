@@ -65,7 +65,7 @@ describe("service authentication", () => {
 });
 
 describe("key management", () => {
-  it.each([30, 60, 90])("creates a %i-day key with safe one-time output", async days => {
+  it.each([30, 60, 90, 365])("creates a %i-day key with safe one-time output", async days => {
     const before = Date.now();
     const response = await createKey(request({ name: "Reader", scopes: ["campaigns:read"], days }));
     expect(response.status).toBe(201);
@@ -84,7 +84,7 @@ describe("key management", () => {
     expect((await createKey(request({ name: "Reader", scopes: ["campaigns:read"] }))).status).toBe(201);
     expect(state.keys.create.mock.calls[0][0].data.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 30 * 86400000);
   });
-  it.each([0, 91, 365, 1.5])("rejects lifetime %s", async days => {
+  it.each([0, 366, 1.5])("rejects lifetime %s", async days => {
     expect((await createKey(request({ name: "Reader", scopes: ["campaigns:read"], days }))).status).toBe(400);
     expect(state.keys.create).not.toHaveBeenCalled();
   });
