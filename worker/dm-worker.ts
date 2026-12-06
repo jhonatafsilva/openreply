@@ -2,6 +2,8 @@ import { createDMWorker } from "@/lib/queue/dm-worker";
 import { recordWorkerHeartbeat } from "@/lib/ops/worker-health";
 import { reconcileComments } from "@/lib/polling/comment-reconciler";
 import { attachPendingNextReels } from "@/lib/automation/attach-next-reel";
+import { scheduleDueBackfills } from "@/lib/comment-agent/backfill";
+import { kickWaitingPacers } from "@/lib/comment-agent/pacing";
 import os from "node:os";
 
 const worker = createDMWorker();
@@ -41,6 +43,18 @@ async function poll() {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("[DM Worker] Comment reconciliation failed:", message);
+  }
+  // Comment agent (jfs): hourly sweeps of old comments and a safety net for
+  // the paced send queue. Each runs on its own so one failing never stops the other.
+  try {
+    await scheduleDueBackfills();
+  } catch (error) {
+    console.error("[DM Worker] Comment agent sweep scheduling failed:", error instanceof Error ? error.message : error);
+  }
+  try {
+    await kickWaitingPacers();
+  } catch (error) {
+    console.error("[DM Worker] Comment agent pacer check failed:", error instanceof Error ? error.message : error);
   }
 }
 

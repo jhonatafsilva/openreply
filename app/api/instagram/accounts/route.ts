@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { serviceWorkspace } from "@/lib/integrations/service-workspace";
 import { prisma } from "@/lib/db/client";
-import { commentAgentSecret, effectiveCommentAgent, envRouteFor } from "@/lib/comment-agent/config";
+import { COMMENT_AGENT_ACCOUNT_SELECT, commentAgentSecret, effectiveCommentAgent, envRouteFor } from "@/lib/comment-agent/config";
 
 export const runtime = "nodejs";
 
@@ -26,16 +26,7 @@ export async function GET(request: Request) {
   const instagramAccounts = await prisma.instagramAccount.findMany({
     where: { workspaceId },
     orderBy: { connectedAt: "desc" },
-    select: {
-      id: true,
-      username: true,
-      instagramId: true,
-      name: true,
-      commentAgentEnabled: true,
-      commentAgentAutoSend: true,
-      commentAgentUrl: true,
-      commentAgentConfiguredAt: true,
-    },
+    select: { ...COMMENT_AGENT_ACCOUNT_SELECT, name: true },
   });
 
   return NextResponse.json({

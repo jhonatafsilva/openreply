@@ -15,8 +15,13 @@ vi.mock("ioredis", () => ({ default: class { status = "ready"; eval = state.eval
 vi.mock("@/lib/queue/client", () => ({
   AGENT_COMMENT_JOB_NAME: "agent-comment",
   AGENT_SEND_JOB_NAME: "agent-send",
+  AGENT_PACE_JOB_NAME: "agent-pace",
+  AGENT_BACKFILL_JOB_NAME: "agent-backfill",
   getDMQueue: () => ({ add: state.add }),
-  getRedisConnection: () => ({ get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue("OK") }),
+  getRedisConnection: () => ({
+    get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue("OK"),
+    del: vi.fn().mockResolvedValue(1), exists: vi.fn().mockResolvedValue(0),
+  }),
 }));
 vi.mock("@/lib/instagram/provider", () => ({
   createInstagramContext: vi.fn(), getUserMedia: vi.fn(), hasInstagramCredentials: () => true,
@@ -109,7 +114,7 @@ describe("draft routes", () => {
     state.drafts.findMany.mockResolvedValue([{ id: "d1", status: "AWAITING_REVIEW", instagramAccount: { username: "shihtzu.app" } }]);
     const response = await listDrafts(req("/api/agent/drafts"));
     expect(response.status).toBe(200);
-    expect((await response.json()).data).toEqual({ drafts: [{ id: "d1", status: "AWAITING_REVIEW", username: "shihtzu.app" }], nextCursor: null });
+    expect((await response.json()).data).toEqual({ drafts: [{ id: "d1", status: "AWAITING_REVIEW", username: "shihtzu.app", queue: null }], nextCursor: null });
     expect(state.drafts.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws", status: "AWAITING_REVIEW" });
   });
 
@@ -121,15 +126,16 @@ describe("draft routes", () => {
   });
 
   it("approves with edits and queues the send", async () => {
-    state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "AWAITING_REVIEW", action: "responder", publicReply: "Oi", privateMessage: null, decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", instagramAccountId: "acc1", status: "AWAITING_REVIEW", action: "responder", publicReply: "Oi", privateMessage: null, decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
     state.drafts.updateMany.mockResolvedValue({ count: 1 });
     const response = await approve(req("/api/agent/drafts/d1/approve", { method: "POST", body: JSON.stringify({ publicReply: "Oi, tudo bem?" }) }), params("d1"));
     expect(response.status).toBe(200);
     expect(state.drafts.updateMany.mock.calls[0][0]).toMatchObject({
       where: { id: "d1", status: "AWAITING_REVIEW" },
-      data: { status: "SENDING", action: "responder", publicReply: "Oi, tudo bem?" },
+      data: { status: "SENDING", action: "responder", publicReply: "Oi, tudo bem?", dispatchedAt: null },
     });
-    expect(state.add).toHaveBeenCalledWith("agent-send", { instagramAccountId: "ig1", draftId: "d1" }, expect.objectContaining({ attempts: 1 }));
+    // Approved drafts wait in the paced queue: the pacer of the account is kicked.
+    expect(state.add).toHaveBeenCalledWith("agent-pace", { accountId: "acc1", instagramAccountId: "ig1", chain: false }, expect.objectContaining({ attempts: 1 }));
   });
 
   it("does not approve a sent draft or an empty reply", async () => {
@@ -151,7 +157,7 @@ describe("draft routes", () => {
 describe("auto-send", () => {
   const draft = {
     id: "d1", status: "PENDING", commentId: "c1", commentText: "é normal?", commenterId: "u1", commenterName: "ana",
-    mediaId: "m1", parentCommentId: null, postCaption: "legenda", postPermalink: "https://instagram.com/reel/x",
+    mediaId: "m1", parentCommentId: null, postCaption: "legenda", postPermalink: "https://instagram.com/reel/x", createdAt: new Date(), commentCreatedAt: null,
     instagramAccount: { id: "acc1", username: "shihtzu.app", instagramId: "ig1" },
   };
   const job = { data: { instagramAccountId: "ig1", draftId: "d1" } } as Job<AgentCommentJob>;
@@ -169,7 +175,7 @@ describe("auto-send", () => {
     answer({ ...reply, envioAutomatico: true });
     await processAgentComment(job);
     expect(state.drafts.update.mock.calls[0][0].data).toMatchObject({ status: "SENDING", autoApproved: true, autoEligible: true, action: "responder" });
-    expect(state.add).toHaveBeenCalledWith("agent-send", { instagramAccountId: "ig1", draftId: "d1" }, expect.objectContaining({ attempts: 1 }));
+    expect(state.add).toHaveBeenCalledWith("agent-pace", { accountId: "acc1", instagramAccountId: "ig1", chain: false }, expect.anything());
   });
 
   it.each([
@@ -230,7 +236,7 @@ describe("retry", () => {
 describe("judge audit (auto-send off)", () => {
   const draft = {
     id: "d1", status: "PENDING", commentId: "c1", commentText: "oi", commenterId: "u1", commenterName: "ana",
-    mediaId: "m1", parentCommentId: null, postCaption: "legenda", postPermalink: "https://instagram.com/reel/x",
+    mediaId: "m1", parentCommentId: null, postCaption: "legenda", postPermalink: "https://instagram.com/reel/x", createdAt: new Date(), commentCreatedAt: null,
     instagramAccount: { id: "acc1", username: "shihtzu.app", instagramId: "ig1" },
   };
   const job = { data: { instagramAccountId: "ig1", draftId: "d1" } } as Job<AgentCommentJob>;
@@ -279,7 +285,7 @@ describe("effective comment agent (Settings x env)", () => {
   const base = { username: "shihtzu.app", commentAgentEnabled: false, commentAgentAutoSend: false, commentAgentUrl: null, commentAgentConfiguredAt: null };
 
   it("follows the env until someone touches Settings", () => {
-    expect(effectiveCommentAgent(base)).toEqual({ enabled: true, autoSend: false, url: "https://agent.test/hook", source: "env" });
+    expect(effectiveCommentAgent(base)).toMatchObject({ enabled: true, autoSend: false, backfill: false, url: "https://agent.test/hook", source: "env", sendFrom: "08:00", sendUntil: "21:00", timezone: "America/Sao_Paulo", maxPerHour: 15 });
     expect(effectiveCommentAgent({ ...base, username: "gatolaranja.app" })).toMatchObject({ enabled: false, source: "off" });
   });
 
@@ -323,7 +329,7 @@ describe("effective comment agent (Settings x env)", () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     state.drafts.findUnique.mockResolvedValue({
-      id: "d1", status: "PENDING", commentId: "c1", commentText: "oi", commenterId: "u1", commenterName: null, mediaId: "m1", parentCommentId: null,
+      id: "d1", status: "PENDING", commentId: "c1", commentText: "oi", commenterId: "u1", commenterName: null, mediaId: "m1", parentCommentId: null, createdAt: new Date(), commentCreatedAt: null,
       postCaption: "x", postPermalink: null, instagramAccount: { id: "acc1", instagramId: "ig1", ...base, commentAgentConfiguredAt: new Date() },
     });
     state.drafts.update.mockResolvedValue({});
@@ -336,7 +342,7 @@ describe("effective comment agent (Settings x env)", () => {
 describe("PATCH /api/instagram/accounts/{id}/comment-agent", () => {
   const patch = (body: unknown, init: { auth?: boolean } = {}) =>
     patchAgent(req("/api/instagram/accounts/acc1/comment-agent", { method: "PATCH", body: JSON.stringify(body), ...init }), params("acc1"));
-  const account = { id: "acc1", username: "shihtzu.app", commentAgentEnabled: false, commentAgentAutoSend: false, commentAgentUrl: null, commentAgentConfiguredAt: null };
+  const account = { id: "acc1", username: "shihtzu.app", instagramId: "ig1", commentAgentEnabled: false, commentAgentAutoSend: false, commentAgentUrl: null, commentAgentConfiguredAt: null, commentAgentBackfillEnabled: false };
 
   beforeEach(() => {
     state.accounts.findFirst.mockResolvedValue(account);

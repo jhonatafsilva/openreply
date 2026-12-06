@@ -96,19 +96,40 @@ export interface AgentSendJob {
   draftId: string;
 }
 
+// Releases approved agent drafts of one account inside its sending hours and
+// hourly cap (lib/comment-agent/pacing.ts). `chain` marks the account's single
+// scheduled run; kicks (chain false) only try to send right away.
+export interface AgentPaceJob {
+  accountConnectionId?: string;
+  instagramAccountId: string;
+  accountId: string;
+  chain: boolean;
+}
+
+// Sweep of old comments without a reply for one account (lib/comment-agent/backfill.ts).
+export interface AgentBackfillJob {
+  accountConnectionId?: string;
+  instagramAccountId: string;
+  accountId: string;
+}
+
 export type DmQueueJob =
   | ProcessCommentJob
   | ProcessPostbackJob
   | ProcessFollowUpJob
   | ProcessMessageJob
   | AgentCommentJob
-  | AgentSendJob;
+  | AgentSendJob
+  | AgentPaceJob
+  | AgentBackfillJob;
 
 export const POSTBACK_JOB_NAME = "process-postback";
 export const FOLLOWUP_JOB_NAME = "process-followup";
 export const MESSAGE_JOB_NAME = "process-message";
 export const AGENT_COMMENT_JOB_NAME = "agent-comment";
 export const AGENT_SEND_JOB_NAME = "agent-send";
+export const AGENT_PACE_JOB_NAME = "agent-pace";
+export const AGENT_BACKFILL_JOB_NAME = "agent-backfill";
 
 let dmQueue: Queue<DmQueueJob> | null = null;
 

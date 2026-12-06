@@ -1,3 +1,11 @@
+import {
+  DEFAULT_MAX_PER_HOUR,
+  DEFAULT_SEND_FROM,
+  DEFAULT_SEND_UNTIL,
+  DEFAULT_TIMEZONE,
+  MAX_PER_HOUR_LIMIT,
+} from "./schedule";
+
 /**
  * Comment agent (jfs): which accounts send their comments to an agent, where,
  * and whether approved answers go out alone.
@@ -87,14 +95,56 @@ export type CommentAgentAccountSettings = {
   commentAgentAutoSend: boolean;
   commentAgentUrl: string | null;
   commentAgentConfiguredAt: Date | null;
+  commentAgentBackfillEnabled?: boolean;
+  commentAgentSendFrom?: string;
+  commentAgentSendUntil?: string;
+  commentAgentTimezone?: string;
+  commentAgentMaxPerHour?: number;
 };
+
+/** Every InstagramAccount column the comment agent reads. */
+export const COMMENT_AGENT_ACCOUNT_SELECT = {
+  id: true,
+  username: true,
+  instagramId: true,
+  commentAgentEnabled: true,
+  commentAgentAutoSend: true,
+  commentAgentUrl: true,
+  commentAgentConfiguredAt: true,
+  commentAgentBackfillEnabled: true,
+  commentAgentBackfillNextAt: true,
+  commentAgentSendFrom: true,
+  commentAgentSendUntil: true,
+  commentAgentTimezone: true,
+  commentAgentMaxPerHour: true,
+} as const;
 
 export type EffectiveCommentAgent = {
   enabled: boolean;
   autoSend: boolean;
+  /** "Percorrer comentários sem resposta": sweep and release queued old comments. */
+  backfill: boolean;
   url: string | null;
   source: "settings" | "env" | "off";
+  sendFrom: string;
+  sendUntil: string;
+  timezone: string;
+  maxPerHour: number;
 };
+
+/** Sending hours of an account, with the defaults for missing values. */
+export function sendWindowOf(account: CommentAgentAccountSettings) {
+  return {
+    from: account.commentAgentSendFrom || DEFAULT_SEND_FROM,
+    until: account.commentAgentSendUntil || DEFAULT_SEND_UNTIL,
+    timezone: account.commentAgentTimezone || DEFAULT_TIMEZONE,
+  };
+}
+
+export function maxPerHourOf(account: CommentAgentAccountSettings): number {
+  const n = account.commentAgentMaxPerHour ?? DEFAULT_MAX_PER_HOUR;
+  return Math.min(MAX_PER_HOUR_LIMIT, Math.max(1, Math.round(n)));
+}
 
 /** What actually applies to an account: Settings when touched, else the env. */
 export function effectiveCommentAgent(account: CommentAgentAccountSettings): EffectiveCommentAgent {
@@ -104,10 +154,16 @@ export function effectiveCommentAgent(account: CommentAgentAccountSettings): Eff
   const url = (fromSettings ? account.commentAgentUrl || envUrl : envUrl) ?? null;
   const switchedOn = fromSettings ? account.commentAgentEnabled : Boolean(envUrl);
   const enabled = switchedOn && Boolean(url) && secret;
+  const window = sendWindowOf(account);
   return {
     enabled,
     autoSend: enabled && (account.commentAgentAutoSend || autoSendAllowedFor(account.username)),
+    backfill: enabled && Boolean(account.commentAgentBackfillEnabled),
     url,
     source: enabled ? (fromSettings ? "settings" : "env") : "off",
+    sendFrom: window.from,
+    sendUntil: window.until,
+    timezone: window.timezone,
+    maxPerHour: maxPerHourOf(account),
   };
 }

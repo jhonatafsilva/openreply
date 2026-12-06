@@ -18,7 +18,9 @@ import {
   sendPrivateReply,
   type ProviderAccount,
 } from "@/lib/instagram/provider";
-import { commentAgentSecret, effectiveCommentAgent } from "./config";
+import { COMMENT_AGENT_ACCOUNT_SELECT, commentAgentSecret, effectiveCommentAgent } from "./config";
+import { directDeadline } from "./priority";
+import { kickPacer } from "./pacing";
 import { decisionToDraft, parseAgentDecision, shouldAutoSend, type AgentRequest } from "./contract";
 
 // The agent may run a judge and a rewrite (~100 s). The BullMQ lock is renewed
@@ -52,15 +54,7 @@ export async function queueAgentDraft(data: ProcessCommentJob): Promise<string |
     where: data.accountConnectionId
       ? { id: data.accountConnectionId }
       : { instagramId: data.instagramAccountId },
-    select: {
-      id: true,
-      workspaceId: true,
-      username: true,
-      commentAgentEnabled: true,
-      commentAgentAutoSend: true,
-      commentAgentUrl: true,
-      commentAgentConfiguredAt: true,
-    },
+    select: { ...COMMENT_AGENT_ACCOUNT_SELECT, workspaceId: true },
   });
   if (!account || !effectiveCommentAgent(account).enabled) return null;
 
@@ -76,6 +70,9 @@ export async function queueAgentDraft(data: ProcessCommentJob): Promise<string |
         commentText: data.commentText,
         commenterId: data.commenterId,
         commenterName: data.commenterName ?? null,
+        // A webhook comment was just written; Instagram sends no timestamp.
+        commentCreatedAt: new Date(),
+        source: "webhook",
       },
       select: { id: true },
     });
@@ -160,6 +157,7 @@ export async function processAgentComment(job: Job<AgentCommentJob>): Promise<vo
       texto: draft.commentText,
       autor: { id: draft.commenterId, nome: draft.commenterName },
       respostaA: draft.parentCommentId,
+      criadoEm: (draft.commentCreatedAt ?? draft.createdAt).toISOString(),
     },
     post: { id: draft.mediaId, legenda: post.caption, link: post.permalink },
     conta: { id: account.id, username: account.username },
@@ -199,7 +197,8 @@ export async function processAgentComment(job: Job<AgentCommentJob>): Promise<vo
         decidedAt: now,
       },
     });
-    if (auto) await queueAgentSend(draft.id, account.instagramId);
+    // Auto-sent drafts wait their turn in the paced queue like approved ones.
+    if (auto) await kickPacer(account.id, account.instagramId);
   } catch (error) {
     await prisma.commentAgentDraft.update({
       where: { id: draft.id },
@@ -240,7 +239,16 @@ export async function processAgentSend(job: Job<AgentSendJob>): Promise<void> {
         await sendCommentReply({ context, commentId: draft.commentId, message: draft.publicReply, postId: draft.mediaId });
         await prisma.commentAgentDraft.update({ where: { id: draft.id }, data: { publicReplySentAt: new Date() } });
       }
-      if (draft.action === "responder_e_direct" && draft.privateMessage && !draft.privateReplySentAt) {
+      const directExpired = directDeadline(draft) <= Date.now();
+      if (draft.action === "responder_e_direct" && draft.privateMessage && !draft.privateReplySentAt && directExpired) {
+        // Instagram refuses a private reply 7 days after the comment: only the
+        // public reply goes out, and the skip is recorded instead of failing.
+        await prisma.commentAgentDraft.update({
+          where: { id: draft.id },
+          data: { directSkippedReason: "Prazo de 7 dias do direct vencido: saiu só a resposta pública." },
+        });
+      }
+      if (draft.action === "responder_e_direct" && draft.privateMessage && !draft.privateReplySentAt && !directExpired) {
         // Instagram allows one private reply per comment, campaigns included.
         const usedByCampaign = await prisma.dmLog.findFirst({
           where: { commentId: draft.commentId, status: "SENT" },

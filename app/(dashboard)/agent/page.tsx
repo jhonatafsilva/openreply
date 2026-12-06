@@ -27,11 +27,18 @@ type Draft = {
   error: string | null;
   autoApproved: boolean;
   autoEligible: boolean;
+  source: string;
+  commentCreatedAt: string | null;
+  dispatchedAt: string | null;
+  directSkippedReason: string | null;
+  queue: { estimatedSendAt: string | null; directExpiresFirst: boolean; paused: boolean } | null;
   createdAt: string;
 };
 
 const FILTERS: { value: string; label: string }[] = [
   { value: "AWAITING_REVIEW", label: "Para revisar" },
+  { value: "value", label: "Mais valiosos primeiro" },
+  { value: "queue", label: "Na fila de envio" },
   { value: "eligible", label: "O juiz deixaria sair sozinho" },
   { value: "FAILED", label: "Com erro" },
   { value: "SENT", label: "Enviados" },
@@ -64,7 +71,8 @@ function DraftCard({ draft, busy, onAction }: {
     <article className={`space-y-3 rounded border p-4 ${human ? "border-amber-500" : "border-border"}`}>
       <header className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
         <span>
-          @{draft.username} · {new Date(draft.createdAt).toLocaleString("pt-BR")}
+          @{draft.username} · {new Date(draft.commentCreatedAt ?? draft.createdAt).toLocaleString("pt-BR")}
+          {draft.source === "backfill" && " · comentário antigo"}
           {draft.postPermalink && (
             <> · <a className="underline" href={draft.postPermalink} target="_blank" rel="noreferrer">ver post</a></>
           )}
@@ -94,6 +102,21 @@ function DraftCard({ draft, busy, onAction }: {
         </p>
       )}
       {draft.error && <p className="text-sm text-red-500">Erro: {draft.error}</p>}
+      {draft.directSkippedReason && <p className="text-sm text-amber-600">{draft.directSkippedReason}</p>}
+      {draft.status === "SENDING" && !draft.dispatchedAt && draft.queue && (
+        <p className="text-sm text-muted">
+          {draft.queue.paused
+            ? draft.source === "backfill"
+              ? "Na fila, parado: “Percorrer comentários sem resposta” está desligado."
+              : "Na fila, parado: o agente está desligado."
+            : draft.queue.estimatedSendAt
+              ? `Na fila, sai por volta de ${new Date(draft.queue.estimatedSendAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`
+              : "Na fila."}
+          {draft.queue.directExpiresFirst && (
+            <span className="ml-1 text-amber-600">O direct vence antes disso: sai só a resposta pública.</span>
+          )}
+        </p>
+      )}
 
       {draft.action !== "ocultar" && draft.action !== "ignorar" && (
         <label className="block text-sm">
@@ -166,7 +189,15 @@ export default function AgentPage() {
     setLoading(true);
     try {
       const query =
-        filter === "auto" ? "status=all&auto=1" : filter === "eligible" ? "status=AWAITING_REVIEW&eligible=1" : `status=${filter}`;
+        filter === "auto"
+          ? "status=all&auto=1"
+          : filter === "eligible"
+            ? "status=AWAITING_REVIEW&eligible=1"
+            : filter === "value"
+              ? "status=AWAITING_REVIEW&order=value"
+              : filter === "queue"
+                ? "queue=1&order=value"
+                : `status=${filter}`;
       const response = await fetch(`/api/agent/drafts?${query}&limit=100`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
@@ -193,7 +224,7 @@ export default function AgentPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setNotice(kind === "approve" ? "Aprovado: enviando." : kind === "discard" ? "Descartado." : "Pedindo uma resposta nova ao agente.");
+      setNotice(kind === "approve" ? "Aprovado: entrou na fila de envio." : kind === "discard" ? "Descartado." : "Pedindo uma resposta nova ao agente.");
       await load();
     } catch (error) {
       setNotice((error as Error).message);

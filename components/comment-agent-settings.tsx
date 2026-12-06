@@ -11,6 +11,11 @@ import { useCallback, useEffect, useState } from "react";
 type AgentState = {
   enabled: boolean;
   autoSend: boolean;
+  backfill: boolean;
+  sendFrom: string;
+  sendUntil: string;
+  timezone: string;
+  maxPerHour: number;
   url: string | null;
   source: "settings" | "env" | "off";
   envUrl: string | null;
@@ -23,7 +28,32 @@ type Account = {
   commentAgentAutoSend: boolean;
   commentAgentUrl: string | null;
   commentAgentConfiguredAt: string | null;
+  commentAgentBackfillEnabled: boolean;
+  commentAgentSendFrom: string;
+  commentAgentSendUntil: string;
+  commentAgentTimezone: string;
+  commentAgentMaxPerHour: number;
   commentAgent: AgentState;
+};
+
+type BackfillResult = {
+  posts: number;
+  commentsSeen: number;
+  draftsCreated: number;
+  skipped: { own: number; replied: number; drafted: number; campaign: number };
+  limitReached: boolean;
+  stoppedByRateLimit: boolean;
+  errors: string[];
+};
+
+type Change = {
+  enabled?: boolean;
+  autoSend?: boolean;
+  backfill?: boolean;
+  url?: string | null;
+  sendFrom?: string;
+  sendUntil?: string;
+  maxPerHour?: number;
 };
 
 function Switch({ checked, disabled, onChange, label }: {
@@ -64,10 +94,37 @@ function AccountAgent({ account, canManage, secretConfigured, onSaved }: {
   const on = configured ? account.commentAgentEnabled : account.commentAgent.enabled;
   const autoSend = configured ? account.commentAgentAutoSend : account.commentAgent.autoSend;
   const [url, setUrl] = useState(account.commentAgentUrl ?? "");
+  const [sendFrom, setSendFrom] = useState(account.commentAgentSendFrom);
+  const [sendUntil, setSendUntil] = useState(account.commentAgentSendUntil);
+  const [maxPerHour, setMaxPerHour] = useState(String(account.commentAgentMaxPerHour));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sweep, setSweep] = useState<BackfillResult | null>(null);
 
-  async function save(change: { enabled?: boolean; autoSend?: boolean; url?: string | null }) {
+  async function sweepNow() {
+    if (!account.commentAgentBackfillEnabled && !window.confirm(
+      "“Percorrer comentários sem resposta” está desligado. Fazer uma varredura única agora? Os aprovados saem devagar, no horário e no limite por hora."
+    )) return;
+    setBusy(true);
+    setError(null);
+    setSweep(null);
+    try {
+      const response = await fetch(`/api/instagram/accounts/${encodeURIComponent(account.id)}/comment-agent/backfill`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(account.commentAgentBackfillEnabled ? {} : { confirm: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setSweep(data.data);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(change: Change) {
     setBusy(true);
     setError(null);
     try {
@@ -126,6 +183,74 @@ function AccountAgent({ account, canManage, secretConfigured, onSaved }: {
           disabled={!canManage || busy || !on}
           onChange={(v) => void save({ autoSend: v })}
         />
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className={`text-sm font-medium ${on ? "text-foreground" : "text-muted"}`}>Percorrer comentários sem resposta</p>
+          <p className="mt-0.5 text-xs text-muted">
+            Procura comentários antigos que ficaram sem resposta. Sai devagar, no máximo {account.commentAgent.maxPerHour} por hora, os mais valiosos primeiro.
+          </p>
+        </div>
+        <Switch
+          label="Percorrer comentários sem resposta"
+          checked={on && account.commentAgentBackfillEnabled}
+          disabled={!canManage || busy || !on}
+          onChange={(v) => void save({ backfill: v })}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={!canManage || busy || !on}
+          onClick={() => void sweepNow()}
+          className="rounded border border-border px-3 py-2 text-sm disabled:opacity-50"
+        >
+          {busy ? "Varrendo…" : "Varrer agora"}
+        </button>
+        {sweep && (
+          <p className="text-xs text-muted">
+            {sweep.posts} posts e {sweep.commentsSeen} comentários vistos, {sweep.draftsCreated} rascunhos criados
+            {` (pulados: ${sweep.skipped.replied} já respondidos, ${sweep.skipped.drafted} já com rascunho, ${sweep.skipped.campaign} de campanha)`}
+            {sweep.limitReached && ". Parou no limite de 200; o resto entra na próxima passada"}
+            {sweep.stoppedByRateLimit && ". O Instagram pediu uma pausa; o resto entra na próxima passada"}.
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-foreground">Enviar só entre</span>
+        <input type="time" aria-label="Início do horário de envio" disabled={!canManage || busy} value={sendFrom} onChange={(e) => setSendFrom(e.target.value)} className="rounded border border-border bg-transparent p-1" />
+        <span className="text-foreground">e</span>
+        <input type="time" aria-label="Fim do horário de envio" disabled={!canManage || busy} value={sendUntil} onChange={(e) => setSendUntil(e.target.value)} className="rounded border border-border bg-transparent p-1" />
+        <span className="text-foreground">· No máximo</span>
+        <input
+          type="number"
+          min={1}
+          max={30}
+          aria-label="Máximo de envios por hora"
+          disabled={!canManage || busy}
+          value={maxPerHour}
+          onChange={(e) => setMaxPerHour(e.target.value)}
+          className="w-16 rounded border border-border bg-transparent p-1"
+        />
+        <span className="text-foreground">por hora</span>
+        <button
+          type="button"
+          disabled={
+            !canManage ||
+            busy ||
+            (sendFrom === account.commentAgentSendFrom && sendUntil === account.commentAgentSendUntil && maxPerHour === String(account.commentAgentMaxPerHour))
+          }
+          onClick={() => void save({ sendFrom, sendUntil, maxPerHour: Number(maxPerHour) })}
+          className="rounded border border-border px-3 py-1 text-sm disabled:opacity-50"
+        >
+          Salvar
+        </button>
+        <span className="w-full text-xs text-muted">
+          Vale para tudo o que o agente envia ({account.commentAgentTimezone}). Fora do horário, espera na fila e sai na abertura.
+        </span>
       </div>
 
       <label className="block text-sm">

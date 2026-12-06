@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { agentWorkspace, jsonError } from "@/lib/comment-agent/http";
-import { queueAgentSend } from "@/lib/comment-agent/drafts";
+import { kickPacer } from "@/lib/comment-agent/pacing";
 
 type RouteProps = { params: Promise<{ id: string }> };
 
@@ -53,9 +53,10 @@ export async function POST(request: Request, { params }: RouteProps) {
 
   const claimed = await prisma.commentAgentDraft.updateMany({
     where: { id: draft.id, status: draft.status },
-    data: { status: "SENDING", action, publicReply, privateMessage, reviewedAt: new Date(), error: null },
+    // Waits in the paced queue (sending hours, hourly cap, sweep spacing).
+    data: { status: "SENDING", action, publicReply, privateMessage, reviewedAt: new Date(), error: null, dispatchedAt: null },
   });
   if (!claimed.count) return jsonError("Draft changed meanwhile; reload and try again", 409);
-  await queueAgentSend(draft.id, draft.instagramAccount.instagramId);
+  await kickPacer(draft.instagramAccountId, draft.instagramAccount.instagramId);
   return NextResponse.json({ success: true, data: { id: draft.id, status: "SENDING", action, publicReply, privateMessage } });
 }

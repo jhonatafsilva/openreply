@@ -134,6 +134,8 @@ vi.mock("@/lib/queue/client", () => ({
   MESSAGE_JOB_NAME: "process-message",
   AGENT_COMMENT_JOB_NAME: "agent-comment",
   AGENT_SEND_JOB_NAME: "agent-send",
+  AGENT_PACE_JOB_NAME: "agent-pace",
+  AGENT_BACKFILL_JOB_NAME: "agent-backfill",
 }));
 
 vi.mock("bullmq", () => {

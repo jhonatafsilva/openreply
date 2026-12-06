@@ -13,8 +13,12 @@ import {
   MESSAGE_JOB_NAME,
   AGENT_COMMENT_JOB_NAME,
   AGENT_SEND_JOB_NAME,
+  AGENT_PACE_JOB_NAME,
+  AGENT_BACKFILL_JOB_NAME,
   type AgentCommentJob,
   type AgentSendJob,
+  type AgentPaceJob,
+  type AgentBackfillJob,
   POSTBACK_JOB_NAME,
   FOLLOWUP_JOB_NAME,
   type DmQueueJob,
@@ -69,6 +73,8 @@ import { hashRecipientId } from "@/lib/tracking/server";
 
 import { ZernioApiError } from "@/lib/zernio/client";
 import { processAgentComment, processAgentSend, queueAgentDraft } from "@/lib/comment-agent/drafts";
+import { processAgentPace } from "@/lib/comment-agent/pacing";
+import { processAgentBackfill } from "@/lib/comment-agent/backfill";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 
@@ -1745,6 +1751,12 @@ async function dispatchJob(job: Job<DmQueueJob>): Promise<void> {
   }
   if (job.name === AGENT_SEND_JOB_NAME) {
     return processAgentSend(job as Job<AgentSendJob>);
+  }
+  if (job.name === AGENT_PACE_JOB_NAME) {
+    return processAgentPace(job as Job<AgentPaceJob>);
+  }
+  if (job.name === AGENT_BACKFILL_JOB_NAME) {
+    return processAgentBackfill(job as Job<AgentBackfillJob>);
   }
   return processComment(job as Job<ProcessCommentJob>);
 }

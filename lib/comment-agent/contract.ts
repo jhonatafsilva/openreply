@@ -23,6 +23,8 @@ export interface AgentRequest {
     texto: string;
     autor: { id: string; nome: string | null };
     respostaA: string | null;
+    /** ISO time the comment was written (arrival time for new comments). */
+    criadoEm: string;
   };
   post: { id: string; legenda: string | null; link: string | null };
   conta: { id: string; username: string };

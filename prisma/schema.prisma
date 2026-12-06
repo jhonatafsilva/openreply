@@ -164,6 +164,18 @@ model InstagramAccount {
   commentAgentAutoSend     Boolean   @default(false)
   commentAgentUrl          String?
   commentAgentConfiguredAt DateTime?
+  /// "Percorrer comentários sem resposta": the worker sweeps old comments
+  /// without a reply about every hour and approved ones go out slowly. Off:
+  /// no sweep, and queued backfill drafts wait. See lib/comment-agent/backfill.ts.
+  commentAgentBackfillEnabled Boolean  @default(false)
+  /// When the next scheduled sweep is due (worker poll).
+  commentAgentBackfillNextAt  DateTime?
+  /// Sending hours of everything the agent sends ("HH:MM" in the timezone;
+  /// from > until crosses midnight; from == until is all day) and the hourly cap.
+  commentAgentSendFrom   String  @default("08:00")
+  commentAgentSendUntil  String  @default("21:00")
+  commentAgentTimezone   String  @default("America/Sao_Paulo")
+  commentAgentMaxPerHour Int     @default(15)
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -500,6 +512,16 @@ model CommentAgentDraft {
   // The agent's judge allowed it to go out alone (envioAutomatico), whether or
   // not the account is on COMMENT_AGENT_AUTO_SEND. Kept to evaluate the judge.
   autoEligible       Boolean                 @default(false)
+  // When the comment was written (webhook: when it arrived; backfill: Instagram's
+  // timestamp). The private reply expires 7 days after it.
+  commentCreatedAt   DateTime?
+  // "webhook" (new comment) or "backfill" (old comment found by a sweep).
+  source             String                  @default("webhook")
+  // When the send job was queued. Backfill drafts wait in the paced queue
+  // (SENDING with dispatchedAt null) until the pacer releases them.
+  dispatchedAt       DateTime?
+  // Set when the private reply was skipped (e.g. past Instagram's 7-day limit).
+  directSkippedReason String?
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
   decidedAt          DateTime?
@@ -511,4 +533,5 @@ model CommentAgentDraft {
 
   @@unique([instagramAccountId, commentId])
   @@index([workspaceId, status, createdAt])
+  @@index([instagramAccountId, dispatchedAt])
 }
