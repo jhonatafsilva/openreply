@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { serviceWorkspace } from "@/lib/integrations/service-workspace";
 import { prisma } from "@/lib/db/client";
+import { commentAgentSecret, effectiveCommentAgent, envRouteFor } from "@/lib/comment-agent/config";
 
 export const runtime = "nodejs";
 
@@ -25,13 +26,28 @@ export async function GET(request: Request) {
   const instagramAccounts = await prisma.instagramAccount.findMany({
     where: { workspaceId },
     orderBy: { connectedAt: "desc" },
-    select: { id: true, username: true, instagramId: true, name: true },
+    select: {
+      id: true,
+      username: true,
+      instagramId: true,
+      name: true,
+      commentAgentEnabled: true,
+      commentAgentAutoSend: true,
+      commentAgentUrl: true,
+      commentAgentConfiguredAt: true,
+    },
   });
 
   return NextResponse.json({
     success: true,
     data: {
-      instagramAccounts,
+      instagramAccounts: instagramAccounts.map((account) => ({
+        ...account,
+        // What applies now, and the env route used when the URL field is empty.
+        commentAgent: { ...effectiveCommentAgent(account), envUrl: envRouteFor(account.username) },
+      })),
+      // Only whether the shared secret exists on the server, never its value.
+      commentAgentSecretConfigured: Boolean(commentAgentSecret()),
       selectedInstagramAccountId: instagramAccounts[0]?.id ?? null,
     },
   });

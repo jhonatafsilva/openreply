@@ -157,6 +157,13 @@ model InstagramAccount {
   accessToken       String
   tokenExpiresAt    DateTime?
   webhookSubscribed Boolean  @default(false)
+  /// Comment agent (jfs), set in Settings. While commentAgentConfiguredAt is
+  /// null nobody touched it and COMMENT_AGENT_ROUTES decides; once set, these
+  /// switches decide. See lib/comment-agent/config.ts.
+  commentAgentEnabled      Boolean   @default(false)
+  commentAgentAutoSend     Boolean   @default(false)
+  commentAgentUrl          String?
+  commentAgentConfiguredAt DateTime?
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

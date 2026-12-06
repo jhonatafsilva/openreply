@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   keys: { findUnique: vi.fn(), update: vi.fn() },
   drafts: { create: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-  accounts: { findFirst: vi.fn() },
+  accounts: { findFirst: vi.fn(), update: vi.fn() },
   dmLog: { findFirst: vi.fn() },
   context: vi.fn(), eval: vi.fn(), add: vi.fn(),
 }));
@@ -24,7 +24,8 @@ vi.mock("@/lib/instagram/provider", () => ({
 }));
 
 import { decisionToDraft, parseAgentDecision } from "../lib/comment-agent/contract";
-import { agentRouteFor } from "../lib/comment-agent/config";
+import { effectiveCommentAgent, envRouteFor } from "../lib/comment-agent/config";
+import { PATCH as patchAgent } from "../app/api/instagram/accounts/[id]/comment-agent/route";
 import { processAgentComment, queueAgentDraft } from "../lib/comment-agent/drafts";
 import { splitJudgeVerdict } from "../lib/comment-agent/verdict";
 import type { Job } from "bullmq";
@@ -81,10 +82,9 @@ describe("agent decision contract", () => {
 });
 
 describe("routing", () => {
-  it("is case-insensitive and needs the secret", () => {
-    expect(agentRouteFor("@ShihTzu.App")).toBe("https://agent.test/hook");
-    vi.stubEnv("COMMENT_AGENT_SECRET", "");
-    expect(agentRouteFor("shihtzu.app")).toBeNull();
+  it("finds the env route case-insensitively", () => {
+    expect(envRouteFor(" @ShihTzu.App")).toBe("https://agent.test/hook");
+    expect(envRouteFor("gatolaranja.app")).toBeNull();
   });
 
   it("stays off for accounts without a route", async () => {
@@ -272,5 +272,106 @@ describe("judge audit (auto-send off)", () => {
     ["Elogio simples.", null, "Elogio simples."],
   ])("splits the judge verdict of %j", (reason, verdict, rest) => {
     expect(splitJudgeVerdict(reason)).toEqual({ verdict, rest });
+  });
+});
+
+describe("effective comment agent (Settings x env)", () => {
+  const base = { username: "shihtzu.app", commentAgentEnabled: false, commentAgentAutoSend: false, commentAgentUrl: null, commentAgentConfiguredAt: null };
+
+  it("follows the env until someone touches Settings", () => {
+    expect(effectiveCommentAgent(base)).toEqual({ enabled: true, autoSend: false, url: "https://agent.test/hook", source: "env" });
+    expect(effectiveCommentAgent({ ...base, username: "gatolaranja.app" })).toMatchObject({ enabled: false, source: "off" });
+  });
+
+  it("obeys the switch once configured", () => {
+    const touched = { ...base, commentAgentConfiguredAt: new Date() };
+    expect(effectiveCommentAgent(touched)).toMatchObject({ enabled: false, source: "off" });
+    expect(effectiveCommentAgent({ ...touched, commentAgentEnabled: true })).toMatchObject({ enabled: true, url: "https://agent.test/hook", source: "settings" });
+    expect(effectiveCommentAgent({ ...touched, username: "gatolaranja.app", commentAgentEnabled: true, commentAgentUrl: "https://gato.test/hook" }))
+      .toMatchObject({ enabled: true, url: "https://gato.test/hook", source: "settings" });
+  });
+
+  it("needs a URL and the secret", () => {
+    const on = { ...base, username: "gatolaranja.app", commentAgentEnabled: true, commentAgentConfiguredAt: new Date() };
+    expect(effectiveCommentAgent(on).enabled).toBe(false);
+    vi.stubEnv("COMMENT_AGENT_SECRET", "");
+    expect(effectiveCommentAgent(base).enabled).toBe(false);
+  });
+
+  it("auto-sends with the switch or the env list, never while off", () => {
+    const on = { ...base, commentAgentEnabled: true, commentAgentConfiguredAt: new Date() };
+    expect(effectiveCommentAgent({ ...on, commentAgentAutoSend: true }).autoSend).toBe(true);
+    vi.stubEnv("COMMENT_AGENT_AUTO_SEND", "shihtzu.app");
+    expect(effectiveCommentAgent(on).autoSend).toBe(true);
+    expect(effectiveCommentAgent({ ...on, commentAgentEnabled: false, commentAgentAutoSend: true }).autoSend).toBe(false);
+    vi.stubEnv("COMMENT_AGENT_AUTO_SEND", "");
+  });
+
+  it("does not draft comments of an account switched off in Settings", async () => {
+    state.accounts.findFirst.mockResolvedValue({ id: "acc1", workspaceId: "ws", ...base, commentAgentConfiguredAt: new Date() });
+    expect(await queueAgentDraft(comment)).toBeNull();
+    expect(state.drafts.create).not.toHaveBeenCalled();
+  });
+
+  it("drafts for an account switched on with its own URL", async () => {
+    state.accounts.findFirst.mockResolvedValue({ id: "acc2", workspaceId: "ws", ...base, username: "gatolaranja.app", commentAgentEnabled: true, commentAgentUrl: "https://gato.test/hook", commentAgentConfiguredAt: new Date() });
+    state.drafts.create.mockResolvedValue({ id: "d9" });
+    expect(await queueAgentDraft(comment)).toBe("d9");
+  });
+
+  it("the job stops when the switch was turned off meanwhile", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    state.drafts.findUnique.mockResolvedValue({
+      id: "d1", status: "PENDING", commentId: "c1", commentText: "oi", commenterId: "u1", commenterName: null, mediaId: "m1", parentCommentId: null,
+      postCaption: "x", postPermalink: null, instagramAccount: { id: "acc1", instagramId: "ig1", ...base, commentAgentConfiguredAt: new Date() },
+    });
+    state.drafts.update.mockResolvedValue({});
+    await processAgentComment({ data: { instagramAccountId: "ig1", draftId: "d1" } } as Job<AgentCommentJob>);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(state.drafts.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED" });
+  });
+});
+
+describe("PATCH /api/instagram/accounts/{id}/comment-agent", () => {
+  const patch = (body: unknown, init: { auth?: boolean } = {}) =>
+    patchAgent(req("/api/instagram/accounts/acc1/comment-agent", { method: "PATCH", body: JSON.stringify(body), ...init }), params("acc1"));
+  const account = { id: "acc1", username: "shihtzu.app", commentAgentEnabled: false, commentAgentAutoSend: false, commentAgentUrl: null, commentAgentConfiguredAt: null };
+
+  beforeEach(() => {
+    state.accounts.findFirst.mockResolvedValue(account);
+    state.accounts.update.mockImplementation(async ({ data }) => ({ ...account, ...data }));
+  });
+
+  it("needs a session or a key with campaigns:write", async () => {
+    expect((await patch({ enabled: true }, { auth: false })).status).toBe(401);
+    state.keys.findUnique.mockResolvedValue(key(["campaigns:read"]));
+    expect((await patch({ enabled: true })).status).toBe(403);
+    expect(state.accounts.update).not.toHaveBeenCalled();
+  });
+
+  it.each([[{ url: "http://agent.test/hook" }], [{ url: "não é url" }], [{ enabled: "sim" }], [{ extra: 1 }]])("rejects %j", async (body) => {
+    expect((await patch(body)).status).toBe(400);
+    expect(state.accounts.update).not.toHaveBeenCalled();
+  });
+
+  it("first touch keeps what the env applied and marks it configured", async () => {
+    const response = await patch({ url: "https://novo.test/hook" });
+    expect(response.status).toBe(200);
+    const data = state.accounts.update.mock.calls[0][0].data;
+    expect(data).toMatchObject({ commentAgentEnabled: true, commentAgentUrl: "https://novo.test/hook" });
+    expect(data.commentAgentConfiguredAt).toBeInstanceOf(Date);
+    expect((await response.json()).data.commentAgent).toMatchObject({ enabled: true, url: "https://novo.test/hook", source: "settings" });
+  });
+
+  it("turns off and clears the URL", async () => {
+    await patch({ enabled: false, url: "" });
+    expect(state.accounts.update.mock.calls[0][0].data).toMatchObject({ commentAgentEnabled: false, commentAgentUrl: null });
+  });
+
+  it("only touches accounts of the key's workspace", async () => {
+    state.accounts.findFirst.mockResolvedValue(null);
+    expect((await patch({ enabled: true })).status).toBe(404);
+    expect(state.accounts.findFirst.mock.calls[0][0].where).toEqual({ id: "acc1", workspaceId: "ws" });
   });
 });

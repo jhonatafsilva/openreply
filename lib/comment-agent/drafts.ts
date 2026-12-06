@@ -18,7 +18,7 @@ import {
   sendPrivateReply,
   type ProviderAccount,
 } from "@/lib/instagram/provider";
-import { agentRouteFor, autoSendAllowedFor, commentAgentEnabled, commentAgentSecret } from "./config";
+import { commentAgentSecret, effectiveCommentAgent } from "./config";
 import { decisionToDraft, parseAgentDecision, shouldAutoSend, type AgentRequest } from "./contract";
 
 // The agent may run a judge and a rewrite (~100 s). The BullMQ lock is renewed
@@ -45,15 +45,24 @@ function isUniqueViolation(error: unknown) {
  * Returns the new draft id, or null when the agent is off or the draft exists.
  */
 export async function queueAgentDraft(data: ProcessCommentJob): Promise<string | null> {
-  // Off (the default): no database read, the comment pipeline stays as it was.
-  if (!commentAgentEnabled()) return null;
+  // Without the shared secret the agent is off everywhere: no database read,
+  // the comment pipeline stays as it was.
+  if (!commentAgentSecret()) return null;
   const account = await prisma.instagramAccount.findFirst({
     where: data.accountConnectionId
       ? { id: data.accountConnectionId }
       : { instagramId: data.instagramAccountId },
-    select: { id: true, workspaceId: true, username: true },
+    select: {
+      id: true,
+      workspaceId: true,
+      username: true,
+      commentAgentEnabled: true,
+      commentAgentAutoSend: true,
+      commentAgentUrl: true,
+      commentAgentConfiguredAt: true,
+    },
   });
-  if (!account || !agentRouteFor(account.username)) return null;
+  if (!account || !effectiveCommentAgent(account).enabled) return null;
 
   let draftId: string;
   try {
@@ -129,15 +138,16 @@ export async function processAgentComment(job: Job<AgentCommentJob>): Promise<vo
   if (!draft || (draft.status !== "PENDING" && draft.status !== "FAILED")) return;
 
   const account = draft.instagramAccount;
-  const url = agentRouteFor(account.username);
+  const agent = effectiveCommentAgent(account);
   const secret = commentAgentSecret();
-  if (!url || !secret) {
+  if (!agent.enabled || !agent.url || !secret) {
     await prisma.commentAgentDraft.update({
       where: { id: draft.id },
-      data: { status: "FAILED", error: `Agente desligado para @${account.username} (COMMENT_AGENT_ROUTES / COMMENT_AGENT_SECRET).` },
+      data: { status: "FAILED", error: `Agente desligado para @${account.username} (Configurações › Agente de comentários).` },
     });
     return;
   }
+  const url = agent.url;
 
   const post =
     draft.postCaption || draft.postPermalink
@@ -171,9 +181,10 @@ export async function processAgentComment(job: Job<AgentCommentJob>): Promise<vo
       throw new Error("Agente respondeu algo que não é JSON.");
     }
     const decision = parseAgentDecision(json);
-    // Auto-send: the agent's judge approved it and the account is on the
-    // COMMENT_AGENT_AUTO_SEND list. It goes out as if approved, marked autoApproved.
-    const auto = shouldAutoSend(decision, autoSendAllowedFor(account.username));
+    // Auto-send: the agent's judge approved it and the account allows it
+    // (Settings switch, or COMMENT_AGENT_AUTO_SEND). It goes out as if
+    // approved, marked autoApproved.
+    const auto = shouldAutoSend(decision, agent.autoSend);
     const now = new Date();
     await prisma.commentAgentDraft.update({
       where: { id: draft.id },

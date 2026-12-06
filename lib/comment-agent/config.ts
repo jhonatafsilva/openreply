@@ -1,12 +1,18 @@
 /**
- * Comment agent routing (jfs), configured only by environment:
+ * Comment agent (jfs): which accounts send their comments to an agent, where,
+ * and whether approved answers go out alone.
  *
- *   COMMENT_AGENT_ROUTES={"shihtzu.app":"https://api.shihtzu.app/webhooks/comentarios-instagram"}
- *   COMMENT_AGENT_SECRET=<shared secret sent as x-agente-segredo>
+ * Per account, in Settings (InstagramAccount.commentAgent*), with the
+ * environment as the fallback:
  *
- * Keys are Instagram usernames (case-insensitive, without "@"). An account with
- * no route, or a deployment without the secret, keeps the feature off and the
- * comment pipeline unchanged.
+ *   COMMENT_AGENT_SECRET=<shared secret sent as x-agente-segredo>   (required)
+ *   COMMENT_AGENT_ROUTES={"shihtzu.app":"https://.../webhooks/comentarios-instagram"}
+ *   COMMENT_AGENT_AUTO_SEND=shihtzu.app,other.account               (optional)
+ *
+ * While commentAgentConfiguredAt is null nobody touched the account in
+ * Settings and the env decides (an account in COMMENT_AGENT_ROUTES is on).
+ * Once set, the switches decide; the URL falls back to the env route.
+ * Usernames are case-insensitive, without "@".
  */
 
 /** Instagram username as configured: no spaces, no leading "@", lowercase. */
@@ -60,13 +66,48 @@ export function autoSendAllowedFor(username: string | null | undefined): boolean
     .some((u) => u !== "" && u === wanted);
 }
 
-/** True when at least one account has an agent route and the secret is set. */
-export function commentAgentEnabled(): boolean {
-  return Boolean(commentAgentSecret()) && routes().size > 0;
+/** COMMENT_AGENT_ROUTES URL for a username, or null. */
+export function envRouteFor(username: string | null | undefined): string | null {
+  if (!username) return null;
+  return routes().get(normalizeUsername(username)) ?? null;
 }
 
-/** Agent URL for an Instagram username, or null when the agent is off for it. */
-export function agentRouteFor(username: string | null | undefined): string | null {
-  if (!username || !commentAgentSecret()) return null;
-  return routes().get(normalizeUsername(username)) ?? null;
+/** HTTPS URL accepted as an agent address. */
+export function isValidAgentUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export type CommentAgentAccountSettings = {
+  username: string;
+  commentAgentEnabled: boolean;
+  commentAgentAutoSend: boolean;
+  commentAgentUrl: string | null;
+  commentAgentConfiguredAt: Date | null;
+};
+
+export type EffectiveCommentAgent = {
+  enabled: boolean;
+  autoSend: boolean;
+  url: string | null;
+  source: "settings" | "env" | "off";
+};
+
+/** What actually applies to an account: Settings when touched, else the env. */
+export function effectiveCommentAgent(account: CommentAgentAccountSettings): EffectiveCommentAgent {
+  const secret = Boolean(commentAgentSecret());
+  const envUrl = envRouteFor(account.username);
+  const fromSettings = Boolean(account.commentAgentConfiguredAt) || account.commentAgentEnabled;
+  const url = (fromSettings ? account.commentAgentUrl || envUrl : envUrl) ?? null;
+  const switchedOn = fromSettings ? account.commentAgentEnabled : Boolean(envUrl);
+  const enabled = switchedOn && Boolean(url) && secret;
+  return {
+    enabled,
+    autoSend: enabled && (account.commentAgentAutoSend || autoSendAllowedFor(account.username)),
+    url,
+    source: enabled ? (fromSettings ? "settings" : "env") : "off",
+  };
 }
