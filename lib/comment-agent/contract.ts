@@ -69,13 +69,19 @@ export function parseAgentDecision(body: unknown): AgentDecision {
   return parsed.data;
 }
 
+/** True when a public reply tells the person a direct message was sent. */
+export function announcesDirect(publicReply: string | null | undefined) {
+  return !!publicReply && /\b(direct|dm|inbox)\b|solicita[çc](ão|ões) de mensagem/i.test(publicReply);
+}
+
 /** Draft fields to store from a decision. */
 export function decisionToDraft(decision: AgentDecision) {
   const replies = decision.acao === "responder" || decision.acao === "responder_e_direct" || decision.acao === "chamar_humano";
   return {
     action: decision.acao,
     publicReply: replies ? decision.respostaPublica || null : null,
-    privateMessage: decision.acao === "responder_e_direct" ? decision.mensagemDireta || null : null,
+    // Kept on "chamar_humano" too: the agent wrote a direct before escalating, and the public reply may announce it.
+    privateMessage: decision.acao === "responder_e_direct" || decision.acao === "chamar_humano" ? decision.mensagemDireta || null : null,
     category: decision.categoria,
     confidence: decision.confianca,
     reason: decision.motivo || null,

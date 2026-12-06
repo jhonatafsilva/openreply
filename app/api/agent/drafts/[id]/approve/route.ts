@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { agentWorkspace, jsonError } from "@/lib/comment-agent/http";
 import { kickPacer } from "@/lib/comment-agent/pacing";
+import { announcesDirect } from "@/lib/comment-agent/contract";
 
 type RouteProps = { params: Promise<{ id: string }> };
 
@@ -50,6 +51,10 @@ export async function POST(request: Request, { params }: RouteProps) {
   if (action === "ignorar") return jsonError("An ignored draft has nothing to send; discard it instead", 409);
   if (action !== "ocultar" && !publicReply && !privateMessage) return jsonError("Nothing to send: add publicReply or privateMessage", 400);
   if (action === "responder_e_direct" && !privateMessage) return jsonError("responder_e_direct needs privateMessage", 400);
+  // Never promise a direct that will not be sent.
+  if (action === "responder" && announcesDirect(publicReply)) {
+    return jsonError("A resposta pública diz que mandou mensagem no direct, mas não há direct para enviar. Escreva o direct ou tire a menção da resposta.", 400);
+  }
 
   const claimed = await prisma.commentAgentDraft.updateMany({
     where: { id: draft.id, status: draft.status },

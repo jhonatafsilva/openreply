@@ -28,7 +28,7 @@ vi.mock("@/lib/instagram/provider", () => ({
   hideComment: vi.fn(), sendCommentReply: vi.fn(), sendPrivateReply: vi.fn(),
 }));
 
-import { decisionToDraft, parseAgentDecision } from "../lib/comment-agent/contract";
+import { announcesDirect, decisionToDraft, parseAgentDecision } from "../lib/comment-agent/contract";
 import { effectiveCommentAgent, envRouteFor } from "../lib/comment-agent/config";
 import { PATCH as patchAgent } from "../app/api/instagram/accounts/[id]/comment-agent/route";
 import { processAgentComment, queueAgentDraft } from "../lib/comment-agent/drafts";
@@ -144,6 +144,26 @@ describe("draft routes", () => {
     state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "AWAITING_REVIEW", action: "chamar_humano", publicReply: null, privateMessage: null, decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
     expect((await approve(req("/api/agent/drafts/d1/approve", { method: "POST" }), params("d1"))).status).toBe(400);
     expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("keeps the direct of an escalated draft and sends it on approval", async () => {
+    const escalated = parseAgentDecision({ acao: "chamar_humano", respostaPublica: "te mandei no direct 🐶", mensagemDireta: "oi! olha isso", categoria: "dor_oportunidade", confianca: 0.5 });
+    expect(decisionToDraft(escalated)).toMatchObject({ action: "chamar_humano", privateMessage: "oi! olha isso" });
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", instagramAccountId: "acc1", status: "AWAITING_REVIEW", action: "chamar_humano", publicReply: "te mandei no direct 🐶", privateMessage: "oi! olha isso", decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
+    state.drafts.updateMany.mockResolvedValue({ count: 1 });
+    const response = await approve(req("/api/agent/drafts/d1/approve", { method: "POST" }), params("d1"));
+    expect(response.status).toBe(200);
+    expect(state.drafts.updateMany.mock.calls[0][0].data).toMatchObject({ action: "responder_e_direct", privateMessage: "oi! olha isso" });
+  });
+
+  it("refuses a public reply that promises a direct that does not exist", async () => {
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", instagramAccountId: "acc1", status: "AWAITING_REVIEW", action: "chamar_humano", publicReply: "te mandei mensagem no direct 🐶", privateMessage: null, decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
+    const response = await approve(req("/api/agent/drafts/d1/approve", { method: "POST" }), params("d1"));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("direct");
+    expect(state.add).not.toHaveBeenCalled();
+    expect(announcesDirect("passando pra responder 🙈")).toBe(false);
+    expect(announcesDirect("olha nas solicitações de mensagem")).toBe(true);
   });
 
   it("discards a pending draft of the workspace", async () => {
