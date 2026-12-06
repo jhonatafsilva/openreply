@@ -9,6 +9,11 @@
  * comment pipeline unchanged.
  */
 
+/** Instagram username as configured: no spaces, no leading "@", lowercase. */
+export function normalizeUsername(username: string): string {
+  return username.trim().replace(/^@/, "").trim().toLowerCase();
+}
+
 let cache: { raw: string | undefined; routes: Map<string, string> } | null = null;
 
 function routes(): Map<string, string> {
@@ -24,7 +29,7 @@ function routes(): Map<string, string> {
           try {
             const u = new URL(url);
             if (u.protocol !== "https:" && u.protocol !== "http:") continue;
-            map.set(username.replace(/^@/, "").trim().toLowerCase(), u.toString());
+            map.set(normalizeUsername(username), u.toString());
           } catch {
             // Invalid URL: that account stays off.
           }
@@ -42,6 +47,19 @@ export function commentAgentSecret(): string | null {
   return process.env.COMMENT_AGENT_SECRET?.trim() || null;
 }
 
+/**
+ * COMMENT_AGENT_AUTO_SEND: comma-separated Instagram usernames whose drafts go
+ * out without review when the agent marks them envioAutomatico. Empty: none.
+ */
+export function autoSendAllowedFor(username: string | null | undefined): boolean {
+  if (!username) return false;
+  const wanted = normalizeUsername(username);
+  return (process.env.COMMENT_AGENT_AUTO_SEND ?? "")
+    .split(",")
+    .map(normalizeUsername)
+    .some((u) => u !== "" && u === wanted);
+}
+
 /** True when at least one account has an agent route and the secret is set. */
 export function commentAgentEnabled(): boolean {
   return Boolean(commentAgentSecret()) && routes().size > 0;
@@ -50,5 +68,5 @@ export function commentAgentEnabled(): boolean {
 /** Agent URL for an Instagram username, or null when the agent is off for it. */
 export function agentRouteFor(username: string | null | undefined): string | null {
   if (!username || !commentAgentSecret()) return null;
-  return routes().get(username.replace(/^@/, "").trim().toLowerCase()) ?? null;
+  return routes().get(normalizeUsername(username)) ?? null;
 }

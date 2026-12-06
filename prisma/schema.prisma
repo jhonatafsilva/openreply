@@ -487,6 +487,9 @@ model CommentAgentDraft {
   publicReplySentAt  DateTime?
   privateReplySentAt DateTime?
   hiddenAt           DateTime?
+  // Sent without human review: the agent marked envioAutomatico and the account
+  // is on COMMENT_AGENT_AUTO_SEND.
+  autoApproved       Boolean                 @default(false)
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
   decidedAt          DateTime?

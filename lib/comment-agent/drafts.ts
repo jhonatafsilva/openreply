@@ -18,8 +18,8 @@ import {
   sendPrivateReply,
   type ProviderAccount,
 } from "@/lib/instagram/provider";
-import { agentRouteFor, commentAgentEnabled, commentAgentSecret } from "./config";
-import { decisionToDraft, parseAgentDecision, type AgentRequest } from "./contract";
+import { agentRouteFor, autoSendAllowedFor, commentAgentEnabled, commentAgentSecret } from "./config";
+import { decisionToDraft, parseAgentDecision, shouldAutoSend, type AgentRequest } from "./contract";
 
 const AGENT_TIMEOUT_MS = 60_000;
 const POST_CACHE_SECONDS = 600;
@@ -168,17 +168,23 @@ export async function processAgentComment(job: Job<AgentCommentJob>): Promise<vo
       throw new Error("Agente respondeu algo que não é JSON.");
     }
     const decision = parseAgentDecision(json);
+    // Auto-send: the agent's judge approved it and the account is on the
+    // COMMENT_AGENT_AUTO_SEND list. It goes out as if approved, marked autoApproved.
+    const auto = shouldAutoSend(decision, autoSendAllowedFor(account.username));
+    const now = new Date();
     await prisma.commentAgentDraft.update({
       where: { id: draft.id },
       data: {
         ...decisionToDraft(decision),
+        ...(auto ? { status: "SENDING" as const, autoApproved: true, reviewedAt: now } : {}),
         postCaption: post.caption,
         postPermalink: post.permalink,
         error: null,
         attempts: { increment: 1 },
-        decidedAt: new Date(),
+        decidedAt: now,
       },
     });
+    if (auto) await queueAgentSend(draft.id, account.instagramId);
   } catch (error) {
     await prisma.commentAgentDraft.update({
       where: { id: draft.id },

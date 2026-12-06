@@ -39,6 +39,9 @@ export const agentDecisionSchema = z
     confianca: z.number().min(0).max(1),
     motivo: z.string().trim().max(500).nullish(),
     fontes: z.array(z.string().trim().min(1).max(80)).max(20).nullish(),
+    // The agent's judge approved this answer to go out without human review.
+    // Honoured only for accounts in COMMENT_AGENT_AUTO_SEND (see shouldAutoSend).
+    envioAutomatico: z.boolean().nullish(),
   })
   .superRefine((d, ctx) => {
     if ((d.acao === "responder" || d.acao === "responder_e_direct") && !d.respostaPublica) {
@@ -77,4 +80,12 @@ export function decisionToDraft(decision: AgentDecision) {
     sources: decision.fontes ?? [],
     status: decision.acao === "ignorar" ? ("IGNORED" as const) : ("AWAITING_REVIEW" as const),
   };
+}
+
+/** Actions that may go out without human review. Hiding and escalation never do. */
+const AUTO_SEND_ACTIONS: readonly AgentAction[] = ["responder", "responder_e_direct"];
+
+/** True when the decision may be sent without review for an account on the auto-send list. */
+export function shouldAutoSend(decision: AgentDecision, accountAllowed: boolean): boolean {
+  return accountAllowed && decision.envioAutomatico === true && AUTO_SEND_ACTIONS.includes(decision.acao);
 }

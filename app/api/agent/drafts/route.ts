@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 const STATUSES = Object.values(CommentAgentDraftStatus) as string[];
 
-/** Comment agent drafts, newest first. ?status=AWAITING_REVIEW (default) | <status> | all */
+/** Comment agent drafts, newest first. ?status=AWAITING_REVIEW (default) | <status> | all; ?auto=1 only auto-sent. */
 export async function GET(request: Request) {
   const workspace = await agentWorkspace(request, "campaigns:read");
   if (workspace instanceof Response) return workspace;
@@ -17,11 +17,13 @@ export async function GET(request: Request) {
   if (status !== "ALL" && !STATUSES.includes(status)) return jsonError(`Invalid status. Use one of: ${STATUSES.join(", ")}, all`, 400);
   const limit = Math.min(100, Math.max(1, Number.parseInt(params.get("limit") ?? "50", 10) || 50));
   const cursor = params.get("cursor");
+  const onlyAuto = params.get("auto") === "1" || params.get("auto") === "true";
 
   const drafts = await prisma.commentAgentDraft.findMany({
     where: {
       workspaceId: workspace.workspaceId,
       ...(status === "ALL" ? {} : { status: status as CommentAgentDraftStatus }),
+      ...(onlyAuto ? { autoApproved: true } : {}),
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: limit + 1,

@@ -25,10 +25,13 @@ vi.mock("@/lib/instagram/provider", () => ({
 
 import { decisionToDraft, parseAgentDecision } from "../lib/comment-agent/contract";
 import { agentRouteFor } from "../lib/comment-agent/config";
-import { queueAgentDraft } from "../lib/comment-agent/drafts";
+import { processAgentComment, queueAgentDraft } from "../lib/comment-agent/drafts";
+import type { Job } from "bullmq";
+import type { AgentCommentJob } from "../lib/queue/client";
 import { GET as listDrafts } from "../app/api/agent/drafts/route";
 import { POST as approve } from "../app/api/agent/drafts/[id]/approve/route";
 import { POST as discard } from "../app/api/agent/drafts/[id]/discard/route";
+import { POST as retry } from "../app/api/agent/drafts/[id]/retry/route";
 
 const token = `orp_${"a".repeat(43)}`;
 const key = (scopes: string[]) => ({ id: "key", workspaceId: "ws", scopes, expiresAt: new Date("2099-01-01"), revokedAt: null });
@@ -141,5 +144,84 @@ describe("draft routes", () => {
     const response = await discard(req("/api/agent/drafts/d1/discard", { method: "POST" }), params("d1"));
     expect(response.status).toBe(200);
     expect(state.drafts.updateMany.mock.calls[0][0].where).toMatchObject({ id: "d1", workspaceId: "ws" });
+  });
+});
+
+describe("auto-send", () => {
+  const draft = {
+    id: "d1", status: "PENDING", commentId: "c1", commentText: "é normal?", commenterId: "u1", commenterName: "ana",
+    mediaId: "m1", parentCommentId: null, postCaption: "legenda", postPermalink: "https://instagram.com/reel/x",
+    instagramAccount: { id: "acc1", username: "shihtzu.app", instagramId: "ig1" },
+  };
+  const job = { data: { instagramAccountId: "ig1", draftId: "d1" } } as Job<AgentCommentJob>;
+  const answer = (body: object) =>
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
+  const reply = { acao: "responder", respostaPublica: "Oi!", categoria: "duvida_cuidado", confianca: 0.9 };
+
+  beforeEach(() => {
+    state.drafts.findUnique.mockResolvedValue(draft);
+    state.drafts.update.mockResolvedValue({});
+    vi.stubEnv("COMMENT_AGENT_AUTO_SEND", "outra.conta, @ShihTzu.App");
+  });
+
+  it("sends without review when the judge approved and the account is on the list", async () => {
+    answer({ ...reply, envioAutomatico: true });
+    await processAgentComment(job);
+    expect(state.drafts.update.mock.calls[0][0].data).toMatchObject({ status: "SENDING", autoApproved: true, action: "responder" });
+    expect(state.add).toHaveBeenCalledWith("agent-send", { instagramAccountId: "ig1", draftId: "d1" }, expect.objectContaining({ attempts: 1 }));
+  });
+
+  it.each([
+    ["the account is not on the list", { ...reply, envioAutomatico: true }, ""],
+    ["the judge did not approve", { ...reply, envioAutomatico: false }, "shihtzu.app"],
+    ["the agent did not say", reply, "shihtzu.app"],
+    ["the action is chamar_humano", { ...reply, acao: "chamar_humano", envioAutomatico: true }, "shihtzu.app"],
+    ["the action is ocultar", { acao: "ocultar", categoria: "spam", confianca: 0.9, envioAutomatico: true }, "shihtzu.app"],
+  ])("waits for review when %s", async (_why, body, list) => {
+    vi.stubEnv("COMMENT_AGENT_AUTO_SEND", list);
+    answer(body);
+    await processAgentComment(job);
+    const data = state.drafts.update.mock.calls[0][0].data;
+    expect(data.status).toBe("AWAITING_REVIEW");
+    expect(data.autoApproved).toBeUndefined();
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("ignores unknown fields in the decision", () => {
+    expect(parseAgentDecision({ ...reply, juiz: { nota: 9 } }).acao).toBe("responder");
+  });
+
+  it("lists only auto-sent drafts with ?auto=1", async () => {
+    state.keys.findUnique.mockResolvedValue(key(["campaigns:read"]));
+    state.drafts.findMany.mockResolvedValue([]);
+    await listDrafts(req("/api/agent/drafts?status=all&auto=1"));
+    expect(state.drafts.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws", autoApproved: true });
+  });
+});
+
+describe("retry", () => {
+  it("regenerates a draft under review: clears the decision and asks the agent again", async () => {
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "AWAITING_REVIEW", reviewedAt: null, decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
+    state.drafts.updateMany.mockResolvedValue({ count: 1 });
+    const response = await retry(req("/api/agent/drafts/d1/retry", { method: "POST" }), params("d1"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.status).toBe("PENDING");
+    const call = state.drafts.updateMany.mock.calls[0][0];
+    expect(call.where).toEqual({ id: "d1", status: "AWAITING_REVIEW" });
+    expect(call.data).toMatchObject({ status: "PENDING", action: null, publicReply: null, privateMessage: null, decidedAt: null });
+    expect(state.add).toHaveBeenCalledWith("agent-comment", { instagramAccountId: "ig1", draftId: "d1" }, expect.anything());
+  });
+
+  it("sends a failed send back to review without asking the agent", async () => {
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "FAILED", reviewedAt: new Date(), decidedAt: new Date(), instagramAccount: { instagramId: "ig1" } });
+    state.drafts.updateMany.mockResolvedValue({ count: 1 });
+    const response = await retry(req("/api/agent/drafts/d1/retry", { method: "POST" }), params("d1"));
+    expect((await response.json()).data.status).toBe("AWAITING_REVIEW");
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("refuses a sent draft", async () => {
+    state.drafts.findFirst.mockResolvedValue({ id: "d1", status: "SENT", instagramAccount: { instagramId: "ig1" } });
+    expect((await retry(req("/api/agent/drafts/d1/retry", { method: "POST" }), params("d1"))).status).toBe(409);
   });
 });

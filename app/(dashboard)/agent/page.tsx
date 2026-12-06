@@ -24,6 +24,7 @@ type Draft = {
   confidence: number | null;
   reason: string | null;
   error: string | null;
+  autoApproved: boolean;
   createdAt: string;
 };
 
@@ -31,6 +32,7 @@ const FILTERS: { value: string; label: string }[] = [
   { value: "AWAITING_REVIEW", label: "Para revisar" },
   { value: "FAILED", label: "Com erro" },
   { value: "SENT", label: "Enviados" },
+  { value: "auto", label: "Enviados automaticamente" },
   { value: "IGNORED", label: "Ignorados pelo agente" },
   { value: "DISCARDED", label: "Descartados" },
   { value: "all", label: "Todos" },
@@ -64,6 +66,9 @@ function DraftCard({ draft, busy, onAction }: {
           )}
         </span>
         <span>
+          {draft.autoApproved && (
+            <span className="mr-2 rounded border border-accent px-2 py-0.5 text-xs text-accent">enviado automaticamente</span>
+          )}
           {ACTION_LABEL[draft.action ?? ""] ?? draft.status}
           {draft.confidence !== null && ` · ${Math.round(draft.confidence * 100)}%`}
           {draft.category && ` · ${draft.category}`}
@@ -116,6 +121,11 @@ function DraftCard({ draft, busy, onAction }: {
             {draft.action === "ocultar" ? "Aprovar e ocultar" : "Aprovar e enviar"}
           </button>
         )}
+        {reviewable && (
+          <button disabled={busy} onClick={() => onAction(draft.id, "retry")} className="rounded border border-border px-4 py-2 disabled:opacity-50">
+            Gerar de novo
+          </button>
+        )}
         {draft.status === "FAILED" && (
           <button disabled={busy} onClick={() => onAction(draft.id, "retry")} className="rounded border border-border px-4 py-2 disabled:opacity-50">
             Tentar de novo
@@ -141,7 +151,8 @@ export default function AgentPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`/api/agent/drafts?status=${filter}&limit=100`);
+      const query = filter === "auto" ? "status=all&auto=1" : `status=${filter}`;
+      const response = await fetch(`/api/agent/drafts?${query}&limit=100`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setDrafts(data.data.drafts);
@@ -167,7 +178,7 @@ export default function AgentPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setNotice(kind === "approve" ? "Aprovado: enviando." : kind === "discard" ? "Descartado." : "Na fila de novo.");
+      setNotice(kind === "approve" ? "Aprovado: enviando." : kind === "discard" ? "Descartado." : "Pedindo uma resposta nova ao agente.");
       await load();
     } catch (error) {
       setNotice((error as Error).message);
