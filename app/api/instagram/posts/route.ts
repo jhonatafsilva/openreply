@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
+import { serviceWorkspace } from "@/lib/integrations/service-workspace";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import { getAllUserMedia, getUserMedia } from "@/lib/instagram/provider";
 import { createInstagramContext } from "@/lib/instagram/provider";
 
 export async function GET(request: NextRequest) {
-  const workspaceId = await getCurrentWorkspaceId();
+  const service = await serviceWorkspace(request, "campaigns:read");
+  if (service instanceof Response) return service;
+  const workspaceId = service?.workspaceId ?? (await getCurrentWorkspaceId());
   if (!workspaceId) {
     return NextResponse.json(
       { success: false, error: "Unauthorized" },

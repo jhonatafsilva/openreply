@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentWorkspaceId } from "@/lib/auth";
+import { serviceWorkspace } from "@/lib/integrations/service-workspace";
 import { prisma } from "@/lib/db/client";
 import {
   calculateCtr,
@@ -132,7 +133,9 @@ const updateAutomationSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
-  const workspaceId = await getCurrentWorkspaceId();
+  const service = await serviceWorkspace(request, "campaigns:read");
+  if (service instanceof Response) return service;
+  const workspaceId = service?.workspaceId ?? (await getCurrentWorkspaceId());
   if (!workspaceId) {
     return NextResponse.json(
       { success: false, error: "Unauthorized" },
@@ -286,7 +289,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const context = await getCurrentWorkspaceContext();
+  const service = await serviceWorkspace(request, "campaigns:write");
+  if (service instanceof Response) return service;
+  const context = service
+    ? { workspaceId: service.workspaceId, role: "ADMIN" as const }
+    : await getCurrentWorkspaceContext();
   if (!context) {
     return NextResponse.json(
       { success: false, error: "Unauthorized" },
@@ -435,7 +442,11 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const context = await getCurrentWorkspaceContext();
+  const service = await serviceWorkspace(request, "campaigns:write");
+  if (service instanceof Response) return service;
+  const context = service
+    ? { workspaceId: service.workspaceId, role: "ADMIN" as const }
+    : await getCurrentWorkspaceContext();
   if (!context) {
     return NextResponse.json(
       { success: false, error: "Unauthorized" },
@@ -566,7 +577,11 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const context = await getCurrentWorkspaceContext();
+  const service = await serviceWorkspace(request, "campaigns:write");
+  if (service instanceof Response) return service;
+  const context = service
+    ? { workspaceId: service.workspaceId, role: "ADMIN" as const }
+    : await getCurrentWorkspaceContext();
   if (!context) {
     return NextResponse.json(
       { success: false, error: "Unauthorized" },
