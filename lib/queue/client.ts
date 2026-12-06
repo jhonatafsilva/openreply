@@ -33,6 +33,8 @@ export interface ProcessCommentJob {
   // Set when the comment came from an ad: the organic post the ad was made
   // from. Campaigns are bound to that post, so both ids have to be matched.
   originalMediaId?: string;
+  // Set when the comment is a reply inside a thread: the parent comment's id.
+  parentCommentId?: string;
   requeueAttempt?: number;
   // Set when pacing (COMMENT_DM_MAX_PER_HOUR) held the comment: the send slot
   // it was scheduled for, in ms since epoch. Arriving at it sends right away.
@@ -80,15 +82,33 @@ export interface ProcessMessageJob {
   senderId: string;
 }
 
+// Comment agent (jfs): ask the external agent about a draft, and send an
+// approved draft. See lib/comment-agent.
+export interface AgentCommentJob {
+  accountConnectionId?: string;
+  instagramAccountId: string;
+  draftId: string;
+}
+
+export interface AgentSendJob {
+  accountConnectionId?: string;
+  instagramAccountId: string;
+  draftId: string;
+}
+
 export type DmQueueJob =
   | ProcessCommentJob
   | ProcessPostbackJob
   | ProcessFollowUpJob
-  | ProcessMessageJob;
+  | ProcessMessageJob
+  | AgentCommentJob
+  | AgentSendJob;
 
 export const POSTBACK_JOB_NAME = "process-postback";
 export const FOLLOWUP_JOB_NAME = "process-followup";
 export const MESSAGE_JOB_NAME = "process-message";
+export const AGENT_COMMENT_JOB_NAME = "agent-comment";
+export const AGENT_SEND_JOB_NAME = "agent-send";
 
 let dmQueue: Queue<DmQueueJob> | null = null;
 

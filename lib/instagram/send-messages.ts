@@ -270,3 +270,18 @@ export async function sendCommentReply({
   if (!result?.data?.commentId) throw new ZernioDeliveryUnconfirmedError();
   return { id: result.data.commentId };
 }
+
+export const ZERNIO_HIDE_UNSUPPORTED =
+  "Ocultar comentário não é suportado pela conexão Zernio. Oculte pelo app do Instagram.";
+
+/** Hides a comment. Only the direct Meta connection supports it. */
+export async function hideComment({
+  context,
+  commentId,
+}: {
+  context: InstagramContext;
+  commentId: string;
+}) {
+  if (context.provider === "META") return meta.hideComment(context, commentId, true);
+  throw new Error(ZERNIO_HIDE_UNSUPPORTED);
+}

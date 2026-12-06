@@ -508,6 +508,25 @@ export async function sendCommentReply(
   return handleResponse(response);
 }
 
+/** Hides (or unhides) a comment on the account's own media. */
+export async function hideComment(
+  auth: MetaAuth,
+  commentId: string,
+  hide = true
+): Promise<{ success: boolean }> {
+  const accessToken = tokenOf(auth);
+  const response = await fetch(`${instagramGraphBase(auth)}/${commentId}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ hide }),
+  });
+
+  return handleResponse(response);
+}
+
 export async function getMediaComments(
   auth: MetaAuth,
   mediaId: string

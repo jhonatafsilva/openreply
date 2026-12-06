@@ -11,6 +11,10 @@ import {
   getDMQueue,
   getRedisConnection,
   MESSAGE_JOB_NAME,
+  AGENT_COMMENT_JOB_NAME,
+  AGENT_SEND_JOB_NAME,
+  type AgentCommentJob,
+  type AgentSendJob,
   POSTBACK_JOB_NAME,
   FOLLOWUP_JOB_NAME,
   type DmQueueJob,
@@ -64,6 +68,7 @@ import { TRACKED_LINK_ORDER } from "@/lib/tracking/link-order";
 import { hashRecipientId } from "@/lib/tracking/server";
 
 import { ZernioApiError } from "@/lib/zernio/client";
+import { processAgentComment, processAgentSend, queueAgentDraft } from "@/lib/comment-agent/drafts";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 
@@ -429,6 +434,19 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     },
     orderBy: { createdAt: "asc" },
   });
+
+  // Comment agent (jfs): a comment no active campaign matches goes to the
+  // account's agent, when one is configured. It never fails the comment job.
+  const handledByCampaign = automations.some(
+    (automation) =>
+      automation.matchAnyWord ||
+      matchKeywords(commentText, automation.keywords, automation.wholeWordMatch).matched
+  );
+  if (!handledByCampaign) {
+    await queueAgentDraft(job.data).catch((error) => {
+      console.error("[DM Worker] Comment agent draft failed:", formatError(error));
+    });
+  }
 
   // Set once this job has left the comment's DM to another job: it was held for
   // later (the requeued job runs every campaign again) or another job already
@@ -1721,6 +1739,12 @@ async function dispatchJob(job: Job<DmQueueJob>): Promise<void> {
   }
   if (job.name === MESSAGE_JOB_NAME) {
     return processMessage(job as Job<ProcessMessageJob>);
+  }
+  if (job.name === AGENT_COMMENT_JOB_NAME) {
+    return processAgentComment(job as Job<AgentCommentJob>);
+  }
+  if (job.name === AGENT_SEND_JOB_NAME) {
+    return processAgentSend(job as Job<AgentSendJob>);
   }
   return processComment(job as Job<ProcessCommentJob>);
 }

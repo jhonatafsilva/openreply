@@ -45,6 +45,8 @@ export interface WebhookCommentEvent {
    * matching has to consider it as well as mediaId.
    */
   originalMediaId?: string;
+  /** Set when the comment replies to another comment: the parent's id. */
+  parentCommentId?: string;
 }
 
 interface WebhookEntry {
@@ -69,6 +71,7 @@ interface WebhookEntry {
         media_product_type?: string;
       };
       media_id?: string;
+      parent_id?: string;
     };
   }>;
   messaging?: Array<{
@@ -154,6 +157,7 @@ export function parseCommentEvents(payload: WebhookPayload): WebhookCommentEvent
         commenterName: value.from?.username,
         mediaId,
         originalMediaId,
+        ...(value.parent_id ? { parentCommentId: value.parent_id } : {}),
       });
     }
   }

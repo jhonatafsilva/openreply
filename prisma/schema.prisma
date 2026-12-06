@@ -86,6 +86,7 @@ model Workspace {
   webhookEvents     WebhookEvent[]
   operationalEvents OperationalEvent[]
   serviceKeys       ServiceKey[]
+  commentAgentDrafts CommentAgentDraft[]
 
   @@index([ownerId])
 }
@@ -164,6 +165,7 @@ model InstagramAccount {
   dmLogs      DmLog[]
   linkClicks  LinkClick[]
   followerSnapshots FollowerSnapshot[]
+  commentAgentDrafts CommentAgentDraft[]
 
   @@index([workspaceId])
 }
@@ -444,4 +446,56 @@ model ZernioConnection {
 model PostbackDelivery {
   id String @id
   createdAt DateTime @default(now())
+}
+
+// Comment agent (jfs): every comment no campaign handled goes to an external
+// agent (COMMENT_AGENT_ROUTES); its decision waits here for a human to approve.
+enum CommentAgentDraftStatus {
+  PENDING
+  AWAITING_REVIEW
+  SENDING
+  SENT
+  DISCARDED
+  FAILED
+  IGNORED
+}
+
+model CommentAgentDraft {
+  id                 String                  @id @default(cuid())
+  workspaceId        String
+  instagramAccountId String
+  commentId          String
+  mediaId            String
+  parentCommentId    String?
+  commentText        String
+  commenterId        String
+  commenterName      String?
+  postCaption        String?
+  postPermalink      String?
+  status             CommentAgentDraftStatus @default(PENDING)
+  // Agent decision (see lib/comment-agent/contract.ts).
+  action             String?
+  publicReply        String?
+  privateMessage     String?
+  category           String?
+  confidence         Float?
+  reason             String?
+  sources            Json?
+  error              String?
+  attempts           Int                     @default(0)
+  // Each leg of an approved send, so a retry never repeats a leg that went out.
+  publicReplySentAt  DateTime?
+  privateReplySentAt DateTime?
+  hiddenAt           DateTime?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  decidedAt          DateTime?
+  reviewedAt         DateTime?
+  sentAt             DateTime?
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([instagramAccountId, commentId])
+  @@index([workspaceId, status, createdAt])
 }

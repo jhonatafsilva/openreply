@@ -1,0 +1,61 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/db/client";
+import { agentWorkspace, jsonError } from "@/lib/comment-agent/http";
+import { queueAgentSend } from "@/lib/comment-agent/drafts";
+
+type RouteProps = { params: Promise<{ id: string }> };
+
+const text = z.string().trim().min(1).max(2000);
+const approveSchema = z
+  .object({
+    publicReply: text.nullish(),
+    privateMessage: text.nullish(),
+    action: z.enum(["responder", "responder_e_direct", "ocultar"]).optional(),
+  })
+  .strict();
+
+/** Approves a draft (optionally editing it) and queues the send. */
+export async function POST(request: Request, { params }: RouteProps) {
+  const workspace = await agentWorkspace(request, "campaigns:write");
+  if (workspace instanceof Response) return workspace;
+  const { id } = await params;
+
+  const raw = await request.text();
+  let body: unknown = {};
+  if (raw.trim()) {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return jsonError("Invalid JSON", 400);
+    }
+  }
+  const parsed = approveSchema.safeParse(body);
+  if (!parsed.success) return jsonError("Invalid input: publicReply, privateMessage and action (responder | responder_e_direct | ocultar) are optional", 400);
+
+  const draft = await prisma.commentAgentDraft.findFirst({
+    where: { id, workspaceId: workspace.workspaceId },
+    include: { instagramAccount: { select: { instagramId: true } } },
+  });
+  if (!draft) return jsonError("Draft not found", 404);
+  if (draft.status !== "AWAITING_REVIEW" && !(draft.status === "FAILED" && draft.decidedAt)) {
+    return jsonError(`Draft is ${draft.status}; only AWAITING_REVIEW (or a FAILED send) can be approved`, 409);
+  }
+
+  const edits = parsed.data;
+  const publicReply = edits.publicReply !== undefined ? edits.publicReply : draft.publicReply;
+  const privateMessage = edits.privateMessage !== undefined ? edits.privateMessage : draft.privateMessage;
+  // "chamar_humano" approved by a person is a plain reply.
+  const action = edits.action ?? (draft.action === "chamar_humano" || !draft.action ? (privateMessage ? "responder_e_direct" : "responder") : draft.action);
+  if (action === "ignorar") return jsonError("An ignored draft has nothing to send; discard it instead", 409);
+  if (action !== "ocultar" && !publicReply && !privateMessage) return jsonError("Nothing to send: add publicReply or privateMessage", 400);
+  if (action === "responder_e_direct" && !privateMessage) return jsonError("responder_e_direct needs privateMessage", 400);
+
+  const claimed = await prisma.commentAgentDraft.updateMany({
+    where: { id: draft.id, status: draft.status },
+    data: { status: "SENDING", action, publicReply, privateMessage, reviewedAt: new Date(), error: null },
+  });
+  if (!claimed.count) return jsonError("Draft changed meanwhile; reload and try again", 409);
+  await queueAgentSend(draft.id, draft.instagramAccount.instagramId);
+  return NextResponse.json({ success: true, data: { id: draft.id, status: "SENDING", action, publicReply, privateMessage } });
+}
