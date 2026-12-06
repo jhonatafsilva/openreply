@@ -21,7 +21,10 @@ import {
 import { agentRouteFor, autoSendAllowedFor, commentAgentEnabled, commentAgentSecret } from "./config";
 import { decisionToDraft, parseAgentDecision, shouldAutoSend, type AgentRequest } from "./contract";
 
-const AGENT_TIMEOUT_MS = 60_000;
+// The agent may run a judge and a rewrite (~100 s). The BullMQ lock is renewed
+// every 15 s while the job runs (default lockDuration 30 s, renewal on), so a
+// long call does not stall the job.
+const AGENT_TIMEOUT_MS = 120_000;
 const POST_CACHE_SECONDS = 600;
 const POST_MISS_CACHE_SECONDS = 300;
 
