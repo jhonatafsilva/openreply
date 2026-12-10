@@ -1,4 +1,5 @@
 import { getMetaGraphApiVersion, requireEnv } from "@/lib/env";
+import { fitButtonText } from "@/lib/instagram/button-text";
 
 /**
  * A Meta access token and the setup that issued it. A bare string is an
@@ -245,7 +246,7 @@ export async function sendPrivateReplyWithButton(
             payload: {
               template_type: "button",
               // Button template text is capped at 640 chars by Meta.
-              text: text.slice(0, 640),
+              text: fitButtonText(text),
               buttons: [
                 { type: "postback", title: buttonTitle.slice(0, 20), payload },
               ],
@@ -288,7 +289,7 @@ export async function sendDirectMessageWithButton(
             type: "template",
             payload: {
               template_type: "button",
-              text: text.slice(0, 640),
+              text: fitButtonText(text),
               buttons: [
                 { type: "postback", title: buttonTitle.slice(0, 20), payload },
               ],
@@ -407,7 +408,7 @@ export async function sendPrivateReplyWithLinkButton(
             type: "template",
             payload: {
               template_type: "button",
-              text: text.slice(0, 640),
+              text: fitButtonText(text),
               buttons: toWebUrlButtons(buttons),
             },
           },
@@ -475,7 +476,7 @@ export async function sendDirectMessageWithLinkButton(
             type: "template",
             payload: {
               template_type: "button",
-              text: text.slice(0, 640),
+              text: fitButtonText(text),
               buttons: toWebUrlButtons(buttons),
             },
           },

@@ -1,3 +1,16 @@
+/**
+ * Fill {username}. With no name (a story reply or DM, where the webhook carries
+ * only the sender id) drop the token and the comma or space before it, so
+ * "oi, {username}! aqui" reads "oi! aqui" instead of an English "there".
+ */
+export function fillUsername(message: string, name?: string | null) {
+  const clean = name?.trim();
+  if (clean) return message.replace(/\{username\}/gi, clean);
+  return message
+    .replace(/^[ \t]*\{username\}[ \t]*[,!.:]?[ \t]*/i, "")
+    .replace(/[ \t]*,?[ \t]*\{username\}/gi, "");
+}
+
 export interface MessageTrackedLink {
   slug: string;
   destinationUrl: string;
@@ -45,8 +58,7 @@ export function renderMessageWithoutLink({
   message: string;
   commenterName?: string | null;
 }) {
-  return message
-    .replace(/\{username\}/gi, commenterName ?? "there")
+  return fillUsername(message, commenterName)
     .replace(/\s*\{link\}\s*/gi, " ")
     .trim();
 }
@@ -79,7 +91,7 @@ export function renderMessageWithTracking({
   baseUrl?: string;
   recipientToken?: string;
 }) {
-  let rendered = message.replace(/\{username\}/gi, commenterName ?? "there");
+  let rendered = fillUsername(message, commenterName);
   const primaryLink = trackedLinks?.[0];
 
   if (!primaryLink) return rendered;

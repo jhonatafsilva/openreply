@@ -6,6 +6,7 @@ import {
   ZernioDeliveryUnconfirmedError,
 } from "@/lib/zernio/client";
 import type { InstagramContext, ZernioContext } from "./context";
+import { fitButtonText } from "./button-text";
 
 type Button =
   | { type: "url"; title: string; url: string }
@@ -31,7 +32,7 @@ async function sendZernioMessage({
     : `/inbox/conversations/${encodeURIComponent(recipientId!)}/messages`;
   const body = {
     accountId: context.accountId,
-    message: buttons ? text.slice(0, 640) : text,
+    message: buttons ? fitButtonText(text) : text,
     ...(buttons ? { buttons } : {}),
   };
   const idempotencyKey = createHash("sha256")

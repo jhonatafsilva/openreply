@@ -10,6 +10,7 @@ import {
   normalizeTopKeywords,
 } from "@/lib/tracking/analytics";
 import { buildTrackedUrl } from "@/lib/tracking/message";
+import { BUTTON_TEXT_LIMIT } from "@/lib/instagram/button-text";
 import { TRACKED_LINK_ORDER } from "@/lib/tracking/link-order";
 import {
   buildInitialCampaignLinks,
@@ -131,6 +132,20 @@ const updateAutomationSchema = z.object({
     .nullable(),
   secondaryButtonLabel: z.string().max(20).optional().nullable(),
 });
+
+// With a tracked link the DM goes out as a button template, whose text Meta
+// caps at 640 characters. Refuse a longer text at save time instead of
+// sending a DM that loses its ending.
+function dmTooLongResponse(dmMessage: string) {
+  return NextResponse.json(
+    {
+      success: false,
+      error: `DM text has ${dmMessage.length} characters; with link buttons Instagram allows at most ${BUTTON_TEXT_LIMIT}.`,
+      details: { fieldErrors: { dmMessage: [`max ${BUTTON_TEXT_LIMIT} with link buttons`] } },
+    },
+    { status: 400 }
+  );
+}
 
 export async function GET(request: NextRequest) {
   const service = await serviceWorkspace(request, "campaigns:read");
@@ -324,6 +339,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (
+    (parsed.data.trackedDestinationUrl || parsed.data.secondaryDestinationUrl) &&
+    parsed.data.dmMessage.length > BUTTON_TEXT_LIMIT
+  ) {
+    return dmTooLongResponse(parsed.data.dmMessage);
+  }
+
   const requestedInstagramAccountId =
     parsed.data.instagramAccountId && parsed.data.instagramAccountId !== "all"
       ? parsed.data.instagramAccountId
@@ -502,6 +524,27 @@ export async function PATCH(request: NextRequest) {
     secondaryButtonLabel,
     ...automationData
   } = parsed.data;
+
+  // Only check when the text or the links change, so pausing or renaming an
+  // older campaign keeps working.
+  if (
+    automationData.dmMessage !== undefined ||
+    trackedDestinationUrl !== undefined ||
+    secondaryDestinationUrl !== undefined
+  ) {
+    const finalMessage = automationData.dmMessage ?? existing.dmMessage;
+    const existingLinks =
+      trackedDestinationUrl === undefined || secondaryDestinationUrl === undefined
+        ? await prisma.trackedLink.count({ where: { automationId } })
+        : 0;
+    const willHaveLinks =
+      Boolean(trackedDestinationUrl) ||
+      Boolean(secondaryDestinationUrl) ||
+      (trackedDestinationUrl === undefined && existingLinks > 0);
+    if (willHaveLinks && finalMessage.length > BUTTON_TEXT_LIMIT) {
+      return dmTooLongResponse(finalMessage);
+    }
+  }
 
   // Moving a campaign to another account: it must be one of this workspace's.
   if (
